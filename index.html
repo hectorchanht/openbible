@@ -56,6 +56,32 @@ ol.road li{margin:0 0 10px}
 footer{display:flex;align-items:center;justify-content:space-between;gap:20px;padding-block:26px 34px;border-top:1px solid var(--line);color:var(--muted);font-size:.875rem;margin-top:26px}
 footer p{margin:0}footer .links{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center}
 .footer-legal{color:var(--muted);text-decoration:none;border-bottom:1px solid currentColor;padding-bottom:2px}
+.legend{display:flex;flex-wrap:wrap;gap:8px;margin:4px 0 16px}
+.lbl{display:inline-flex;align-items:center;gap:6px;padding:2px 10px;border-radius:999px;font-size:.76rem;font-weight:700;line-height:1.6;white-space:nowrap}
+.lbl-consensus{background:#173826;color:#8fe0b0;border:1px solid #2f6b48}
+.lbl-split{background:transparent;color:#f0c36a;border:1px dashed #f0c36a}
+.lbl-tradition{background:#2a2340;color:#cdbdff;border:1px solid #5b4b9a}
+.lbl-text{background:transparent;color:#8ec5ff;border:2px double #8ec5ff}
+.qcard{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);margin:0 0 12px;min-width:0;scroll-margin-top:12px}
+.qcard:target,.qcard details[open]{border-color:#3a3a42}
+.qcard summary{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;align-items:start;padding:16px 18px;cursor:pointer;list-style:none;min-height:44px}
+.qcard summary::-webkit-details-marker{display:none}
+.qcard summary .lbl{grid-column:2;justify-self:start}
+.qn{font:700 .9rem var(--sans);color:var(--accent-soft);padding-top:2px}
+.qt{font-weight:700;font-size:1.06rem;line-height:1.35;overflow-wrap:break-word}
+.qbody{padding:0 18px 18px}
+.ans{font-family:var(--serif);font-size:1.04rem;color:#e8e2d9;margin:0 0 14px}
+ul.pts{list-style:none;margin:0;padding:0}
+.pt{border-top:1px solid var(--line);padding:12px 0}
+.pt p{margin:6px 0 0;color:#d9d3ca}
+blockquote.verse{margin:10px 0 0;padding:10px 14px;border-left:3px solid #8ec5ff;background:var(--panel2);border-radius:0 10px 10px 0}
+blockquote.verse p{margin:0;font-family:var(--serif);color:#e8e2d9}
+blockquote.verse .cite{margin-top:6px;font-size:.82rem}
+.src{border-top:1px solid var(--line);padding-top:12px;margin-top:4px}
+.src h4{margin:0 0 6px;font-size:.8rem;color:var(--muted);text-transform:uppercase;letter-spacing:.1em}
+.src ul{margin:0;padding-left:1.2em;font-size:.9rem}
+.src li{margin:0 0 4px;overflow-wrap:anywhere}
+.qlink{display:inline-block;margin-top:12px;font-size:.82rem;color:var(--muted)}
 @media (max-width:520px){header.utility{min-height:56px}footer{align-items:flex-start;flex-direction:column}}
 </style>
   <link rel="canonical" href="https://openbible.dawnstudio.app/">
@@ -77,6 +103,7 @@ footer p{margin:0}footer .links{display:flex;flex-wrap:wrap;gap:8px 18px;align-i
     <p style="color:var(--muted);max-width:36em" data-i18n="desc"></p>
     <div class="status"><span data-i18n="status"></span></div>
   </div>
+  <section class="block" id="questions"><div class="kicker" data-i18n="qsK"></div><h2 data-i18n="qsH"></h2><p data-i18n="qsIntro"></p><div class="legend" id="legend"></div><div id="qs"></div></section>
   <section class="block"><div class="kicker" data-i18n="whatH"></div><h2 data-i18n="whatH"></h2><div id="what"></div></section>
   <section class="block"><div class="kicker" data-i18n="goalH"></div><h2 data-i18n="goalH"></h2><p data-i18n="goal"></p></section>
   <section class="block"><div class="kicker" data-i18n="roadH"></div><h2 data-i18n="roadH"></h2><ol class="road" id="road"></ol></section>
@@ -94,22 +121,50 @@ footer p{margin:0}footer .links{display:flex;flex-wrap:wrap;gap:8px 18px;align-i
   </div>
 </footer>
 </div>
+<script src="/cards.js"></script>
 <script>
-const I={"en": {"promise": "Opening and dissecting the most influential book in human history.", "desc": "OpenBible opens the Bible and takes it apart — how it was written, by whom, and what scholarship can and cannot support — with truth labels on every card. Dissection, not preaching, not mockery. 繁中 first.", "whatH": "What it is", "goalH": "END GOAL", "goal": "Open the biggest book of the taboo / esoteric / mysterious shelf: the most influential book in human history, surrounded by questions most people have heard whispered but never seen answered plainly — open it, and take it apart, 拆解聖經.", "roadH": "ROADMAP", "statusH": "STATUS", "status": "Founding — direction set, grilling not yet done. No content cards are published yet; the seed content pack （拆解十問） is the next step.", "statusBody": "This page is the live initialization of OpenBible. The founding direction is on record (brief filed 2026-11-21); grilling is not yet done and no content cards are published yet — the seed content pack （拆解十問） is the next step. Nothing here is presented as finished.", "guardH": "Guardrails", "guard": "A neutral scholarly stance is a failing-if-broken property: no card may preach, debunk-for-sport, or present a faith claim as verified fact (or a scholarly consensus as faith). Quotations come from public-domain / standard translations — summarise and link, never republish wholesale.", "foot": "Dawn Studio · Independent software.", "hall": "OpenSchool family", "what": [["Dissection, not preaching, not mockery", "How this book was written, by whom, over how long, how the canon was chosen, what the texts claim, and what history, archaeology and textual scholarship can and cannot support. Believers and sceptics both get honesty."], ["Truth labels, Bible edition", "Every card carries one of: mainstream scholarly consensus / scholars genuinely split / what the tradition believes — reported as belief, not verified fact / what the text literally says, quoted."], ["The famous questions, plainly", "How the canon was chosen, whether Moses really wrote it, whether Exodus has archaeological evidence, what the Dead Sea Scrolls changed, why the apocrypha stayed out, why the four Gospels differ, who Revelation is about, how translation drifts. Discovery-first by question, not by book order."], ["Always linked", "Bible ↔ OpenEarth (the real geography of the texts, on the map) ↔ history ↔ the Dawn Buddha / esoterica shelf — religions and esoterica set side by side, so the whole picture shows."]], "road": ["Seed content pack — 拆解十問， the ten dissection questions", "Space — the founding home for the work", "Grilling — depth, the scope of cross-religion comparison, and the tone line"]}, "zh": {"promise": "拆解人類最有影響力嗰本書。", "desc": "OpenBible 打開聖經，拆解佢 — 點寫成、邊個寫、學術研究支持到啲咩、支持唔到啲咩 — 每張卡都有真理標籤。係拆解，唔係佈道，唔係嘲笑。繁中先行。", "whatH": "呢個係咩", "goalH": "終極目標 · END GOAL", "goal": "打開「禁忌・神秘學」書架上面最大嗰本書：人類歷史上最有影響力嘅書，身邊圍住好多人細細聲問過、但從未見過直白答案嘅問題 — 打開佢，拆解佢。", "roadH": "路線圖 · ROADMAP", "statusH": "現況 · STATUS", "status": "創建中 — 方向已定，grilling 未完成。暫時未有內容卡出版；下一步係種子內容包（拆解十問）。", "statusBody": "呢一頁係 OpenBible 嘅 live 初始化。立派方向已存檔（文件於 2026-11-21 存檔）；grilling 未完成，暫時未有內容卡出版 —— 下一步係種子內容包（拆解十問）。呢度冇任何嘢扮成已完成。", "guardH": "守則", "guard": "中立學術立場係「壞咗即係缺陷」嘅屬性：冇卡可以佈道、為嘲笑而拆穿、將信仰講法當已核實事實（或者將學界共識當信仰）。引文來自公有領域／標準譯本 — 撮要同連結，唔會成段轉載。", "foot": "Dawn Studio · 獨立軟件。", "hall": "OpenSchool 家族", "what": [["拆解，唔係佈道，唔係嘲笑", "呢本書點寫成、邊個寫、寫咗幾耐、正典點揀出嚟、經文講咩，同埋歷史、考古、文本學術支持到啲咩、支持唔到啲咩。信徒同懷疑者，都得到誠實。"], ["真理標籤 — 聖經版", "每張卡都帶住其中一個標籤：學界主流共識／學者真係有分歧／傳統所相信嘅 — 作為信仰咁報告，唔係已核實事實／經文字面所講嘅，原文引述。"], ["出名嗰啲問題，直白咁答", "正典點揀出嚟、摩西係咪真作者、出埃及記有冇考古證據、死海古卷改咗啲咩、偽經點解唔入正典、四福音點解有出入、啟示錄講緊邊個、翻譯點樣走樣（和合本係點嚟）。按問題去搵，唔係按書卷次序。"], ["永遠互連", "聖經 ↔ OpenEarth（經文嘅真實地理，喺地圖上面）↔ 歷史 ↔ Dawn Buddha／神秘學書架 — 宗教與神秘學互相對照，先至見到全圖。"]], "road": ["種子內容包 — 拆解十問", "Space — 呢個項目嘅立派基地", "Grilling — 深度、對照宗教嘅範圍、語氣尺度"]}};
+const I={"en": {"promise": "Opening and dissecting the most influential book in human history.", "desc": "OpenBible opens the Bible and takes it apart — how it was written, by whom, and what scholarship can and cannot support — with truth labels on every card. Dissection, not preaching, not mockery. 繁中 first.", "whatH": "What it is", "goalH": "END GOAL", "goal": "Open the biggest book of the taboo / esoteric / mysterious shelf: the most influential book in human history, surrounded by questions most people have heard whispered but never seen answered plainly — open it, and take it apart, 拆解聖經.", "roadH": "ROADMAP", "statusH": "STATUS", "status": "Seed content pack live — 拆解十問: ten cards published with truth labels and linked sources. Next: Space; grilling not yet done.", "statusBody": "OpenBible's first content is live: the seed content pack （拆解十問）, ten dissection questions published 2026-12-07. Every card and every point inside it carries a truth label; every quotation is a single verse from the KJV or the 和合本, linked to its source; every card lists its sources. Grilling (depth, cross-religion scope, the tone line) is not yet done, so these ten are v1 and open to correction. Next on the roadmap: Space, the founding home for the work.", "guardH": "Guardrails", "guard": "A neutral scholarly stance is a failing-if-broken property: no card may preach, debunk-for-sport, or present a faith claim as verified fact (or a scholarly consensus as faith). Quotations come from public-domain / standard translations — summarise and link, never republish wholesale.", "foot": "Dawn Studio · Independent software.", "hall": "OpenSchool family", "what": [["Dissection, not preaching, not mockery", "How this book was written, by whom, over how long, how the canon was chosen, what the texts claim, and what history, archaeology and textual scholarship can and cannot support. Believers and sceptics both get honesty."], ["Truth labels, Bible edition", "Every card carries one of: mainstream scholarly consensus / scholars genuinely split / what the tradition believes — reported as belief, not verified fact / what the text literally says, quoted."], ["The famous questions, plainly", "How the canon was chosen, whether Moses really wrote it, whether Exodus has archaeological evidence, what the Dead Sea Scrolls changed, why the apocrypha stayed out, why the four Gospels differ, who Revelation is about, how translation drifts. Discovery-first by question, not by book order."], ["Always linked", "Bible ↔ OpenEarth (the real geography of the texts, on the map) ↔ history ↔ the Dawn Buddha / esoterica shelf — religions and esoterica set side by side, so the whole picture shows."]], "road": ["Seed content pack — 拆解十問， the ten dissection questions", "Space — the founding home for the work", "Grilling — depth, the scope of cross-religion comparison, and the tone line"], "qsK": "Seed content pack · v1", "qsH": "拆解十問 — the ten dissection questions", "qsIntro": "Ten questions most people have heard whispered about the Bible, answered plainly. Each card carries a truth label, and so does every point inside it. Open a card — its link is its address."}, "zh": {"promise": "拆解人類最有影響力嗰本書。", "desc": "OpenBible 打開聖經，拆解佢 — 點寫成、邊個寫、學術研究支持到啲咩、支持唔到啲咩 — 每張卡都有真理標籤。係拆解，唔係佈道，唔係嘲笑。繁中先行。", "whatH": "呢個係咩", "goalH": "終極目標 · END GOAL", "goal": "打開「禁忌・神秘學」書架上面最大嗰本書：人類歷史上最有影響力嘅書，身邊圍住好多人細細聲問過、但從未見過直白答案嘅問題 — 打開佢，拆解佢。", "roadH": "路線圖 · ROADMAP", "statusH": "現況 · STATUS", "status": "種子內容包已上線 — 拆解十問：十張卡已出版，附真理標籤同來源連結。下一步：Space；grilling 未完成。", "statusBody": "OpenBible 第一批內容已上線：種子內容包（拆解十問），十條拆解問題於 2026-12-07 出版。每張卡、卡入面每一點都有真理標籤；每段引文只引一節，出自 KJV 或和合本並附連結；每張卡都列明來源。Grilling（深度、對照宗教範圍、語氣尺度）未完成，所以呢十張係 v1，歡迎指正。路線圖下一步：Space —— 呢個項目嘅立派基地。", "guardH": "守則", "guard": "中立學術立場係「壞咗即係缺陷」嘅屬性：冇卡可以佈道、為嘲笑而拆穿、將信仰講法當已核實事實（或者將學界共識當信仰）。引文來自公有領域／標準譯本 — 撮要同連結，唔會成段轉載。", "foot": "Dawn Studio · 獨立軟件。", "hall": "OpenSchool 家族", "what": [["拆解，唔係佈道，唔係嘲笑", "呢本書點寫成、邊個寫、寫咗幾耐、正典點揀出嚟、經文講咩，同埋歷史、考古、文本學術支持到啲咩、支持唔到啲咩。信徒同懷疑者，都得到誠實。"], ["真理標籤 — 聖經版", "每張卡都帶住其中一個標籤：學界主流共識／學者真係有分歧／傳統所相信嘅 — 作為信仰咁報告，唔係已核實事實／經文字面所講嘅，原文引述。"], ["出名嗰啲問題，直白咁答", "正典點揀出嚟、摩西係咪真作者、出埃及記有冇考古證據、死海古卷改咗啲咩、偽經點解唔入正典、四福音點解有出入、啟示錄講緊邊個、翻譯點樣走樣（和合本係點嚟）。按問題去搵，唔係按書卷次序。"], ["永遠互連", "聖經 ↔ OpenEarth（經文嘅真實地理，喺地圖上面）↔ 歷史 ↔ Dawn Buddha／神秘學書架 — 宗教與神秘學互相對照，先至見到全圖。"]], "road": ["種子內容包 — 拆解十問", "Space — 呢個項目嘅立派基地", "Grilling — 深度、對照宗教嘅範圍、語氣尺度"], "qsK": "種子內容包 · v1", "qsH": "拆解十問", "qsIntro": "十條好多人聽過、但從未見過直白答案嘅聖經問題。每張卡都有真理標籤，卡入面每一點亦有。打開一張卡 —— 佢條連結就係佢嘅地址。"}};
 function esc(s){return s.replace(/&/g,"&amp;").replace(/</g,"&lt;")}
-function setLang(l){
+function openIds(){return Array.prototype.map.call(document.querySelectorAll("#qs details[open]"),d=>d.parentNode.id)}
+function setLang(l, fromUser){
+  const keep = openIds();
   document.documentElement.lang = l==="zh" ? "zh-Hant" : "en";
   document.querySelectorAll("[data-i18n]").forEach(el=>{ const k=el.getAttribute("data-i18n"); if(typeof I[l][k]==="string") el.textContent=I[l][k]; });
   document.getElementById("what").innerHTML = I[l].what.map(x=>'<div class="card"><h3>'+esc(x[0])+'</h3><p>'+esc(x[1])+'</p></div>').join("");
   document.getElementById("road").innerHTML = I[l].road.map(x=>'<li>'+esc(x)+'</li>').join("");
+  if(window.OpenBibleCards){
+    document.getElementById("legend").innerHTML = OpenBibleCards.legend(l);
+    document.getElementById("qs").innerHTML = OpenBibleCards.render(l);
+    keep.forEach(id=>{const el=document.getElementById(id); if(el) el.querySelector("details").open=true;});
+  }
   document.getElementById("btn-en").setAttribute("aria-pressed", l==="en");
   document.getElementById("btn-zh").setAttribute("aria-pressed", l==="zh");
   try{localStorage.setItem("openbible-lang", l)}catch(e){}
+  if(fromUser){ try{ const u=new URL(location.href); u.searchParams.set("lang", l); history.replaceState(null,"",u); }catch(e){} }
 }
-document.getElementById("btn-en").addEventListener("click",()=>setLang("en"));
-document.getElementById("btn-zh").addEventListener("click",()=>setLang("zh"));
-let init="en"; try{ init = localStorage.getItem("openbible-lang")||"en" }catch(e){}
+/* URL = state: ?lang=en|zh picks the language; #q-<id> opens that question. */
+function openFromHash(scroll){
+  const h = location.hash.slice(1);
+  if(!/^q-[a-z]+$/.test(h)) return;
+  const el = document.getElementById(h); if(!el) return;
+  el.querySelector("details").open = true;
+  if(scroll) el.scrollIntoView({block:"start"});
+}
+document.getElementById("qs").addEventListener("toggle", ev=>{
+  const d = ev.target; if(!d || d.tagName!=="DETAILS") return;
+  const id = d.parentNode.id;
+  try{
+    if(d.open){ history.replaceState(null,"","#"+id); if(window.DA) DA.track("card_open",{card:id}); }
+    else if(location.hash==="#"+id){ history.replaceState(null,"",location.pathname+location.search); }
+  }catch(e){}
+}, true);
+window.addEventListener("hashchange", ()=>openFromHash(true));
+document.getElementById("btn-en").addEventListener("click",()=>setLang("en",true));
+document.getElementById("btn-zh").addEventListener("click",()=>setLang("zh",true));
+let init="en";
+try{ const q=new URLSearchParams(location.search).get("lang"); init = (q==="zh"||q==="en") ? q : (localStorage.getItem("openbible-lang")||"en"); }catch(e){}
 setLang(init==="zh"?"zh":"en");
+openFromHash(true);
 </script>
 <!-- Dawn Analytics (PostHog, anonymous, opt-out in footer/settings) -->
 <script>
