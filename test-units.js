@@ -224,6 +224,7 @@ function makeDA(opts) {
   const beacons = [];
   const fetches = [];
   const winL = {}, docL = {};
+  const intervals = [];
   const g = {
     console, JSON, Date, Math, Object, String, parseInt, Array, URL,
     Blob: class { constructor(parts) { this.text = parts.join(''); } },
@@ -240,7 +241,8 @@ function makeDA(opts) {
     },
     crypto: { randomUUID: (() => { let n = 0; return () => '00000000-0000-4000-8000-' + String(++n).padStart(12, '0'); })() },
     innerWidth: opts.width || 1280,
-    setInterval: () => 1, clearInterval: () => {},
+    setInterval: (f, ms) => { intervals.push({ f, ms, cleared: false }); return intervals.length; },
+    clearInterval: id => { if (intervals[id - 1]) intervals[id - 1].cleared = true; },
     addEventListener: (t, f) => { winL[t] = f; },
     document: {
       documentElement: { lang: 'en' }, visibilityState: 'visible',
@@ -250,7 +252,7 @@ function makeDA(opts) {
   g.window = g;
   vm.runInNewContext(DA_JS, g, { filename: 'index.html#analytics' });
   const events = () => beacons.concat(fetches).flatMap(b => b.body.batch.map(e => e.event));
-  return { g, DA: g.DA, store, beacons, fetches, events, winL, docL };
+  return { g, DA: g.DA, store, beacons, fetches, events, winL, docL, intervals };
 }
 
 function analyticsTests(ok, known) {
@@ -323,6 +325,49 @@ function analyticsTests(ok, known) {
   k.DA.flush();
   const outs = k.beacons[0].body.batch.filter(x => x.event === 'outbound');
   ok(outs.length === 1 && outs[0].properties.dest === 'en.wikipedia.org', 'analytics: outbound click records the host only, same-site links are not outbound');
+
+  // --- added 2026-12-09: flush paths that run on their own (timer, tab hidden), cta_click, init guard
+  // 5 s interval flush: init registers exactly one timer that sends what is queued.
+  const t = makeDA();
+  ok(t.intervals.length === 1 && t.intervals[0].ms === 5000 && !t.intervals[0].cleared, 'analytics: init starts one 5 s flush timer');
+  t.intervals[0].f();
+  ok(t.events().join(',') === 'session_start,pageview', 'analytics: the timer tick sends the queued events: ' + t.events().join(','));
+  const sentAfterTick = t.beacons.length;
+  t.intervals[0].f();
+  ok(t.beacons.length === sentAfterTick, 'analytics: a timer tick with an empty queue sends nothing');
+  t.DA.setOptOut(true);
+  ok(t.intervals[0].cleared, 'analytics: opting out stops the flush timer');
+
+  // visibilitychange: hidden flushes, visible does not.
+  const v = makeDA();
+  v.g.document.visibilityState = 'visible'; v.docL.visibilitychange();
+  ok(v.events().length === 0, 'analytics: tab becoming visible does not flush');
+  v.g.document.visibilityState = 'hidden'; v.docL.visibilitychange();
+  ok(v.events().join(',') === 'session_start,pageview', 'analytics: tab going hidden flushes the queue (mobile tab-kill safety net)');
+
+  // init is idempotent: a second DA.init must not start a second session or timer.
+  const i2 = makeDA();
+  i2.DA.init({ game: 'other', type: 'game' });
+  i2.DA.flush();
+  ok(i2.intervals.length === 1 && i2.DA._state.game === 'openbible', 'analytics: second init is ignored (one timer, product slug kept)');
+  ok(i2.events().filter(x => x === 'session_start').length === 1, 'analytics: second init does not send a second session_start');
+
+  // DNT / opt-out never start the timer or listeners.
+  const dt = makeDA({ dnt: '1' });
+  ok(dt.intervals.length === 0 && !dt.winL.pagehide && !dt.docL.visibilitychange, 'analytics: Do Not Track → no timer, no pagehide/visibility listeners');
+
+  // cta_click: the nearest data-cta ancestor is recorded, once per click.
+  const ct = makeDA();
+  const btn = { getAttribute: k => (k === 'data-cta' ? 'hero-read' : null), parentNode: null, closest: () => null };
+  const inner = { getAttribute: () => null, parentNode: btn, closest: () => null };
+  ct.docL.click({ target: inner });
+  ct.docL.click({ target: { getAttribute: () => null, parentNode: null, closest: () => null } });
+  ct.DA.flush();
+  const ctas = ct.beacons[0].body.batch.filter(x => x.event === 'cta_click');
+  ok(ctas.length === 1 && ctas[0].properties.cta_id === 'hero-read', 'analytics: click inside a data-cta element records cta_click with its id; plain clicks record nothing');
+  let clickCrash = null;
+  try { ct.docL.click({ target: null }); ct.docL.click({ target: { parentNode: null } }); ct.docL.click({ target: { getAttribute: () => null, parentNode: null, closest: () => ({ href: 'not a url::' }) } }); } catch (e) { clickCrash = e; }
+  ok(!clickCrash, 'analytics: click handler survives null targets, text nodes and bad hrefs' + (clickCrash ? ': ' + clickCrash.message : ''));
 
   // Known gaps (reported, not failed — product code is out of scope for this test pass)
   known(/DA\.setOptOut\(/.test(PAGE.replace(DA_JS, '')), 'page offers an analytics opt-out control (module header says "opt-out in footer/settings"; DA.setOptOut is never called)');
