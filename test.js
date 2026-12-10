@@ -17,8 +17,8 @@ const LABEL_ZH = { consensus: '學界主流共識', split: '學者真係有分�
 const SOURCE_HOSTS = ['en.wikipedia.org', 'zh.wikipedia.org', 'www.deadseascrolls.org.il', 'www.biblegateway.com'];
 
 // Words that preach, mock or claim proof. A card using any of them breaks the neutral stance.
-const BANNED_EN = /\b(proves?|proven|debunk\w*|myth(?!\w)|fairy[- ]?tale|a lie|liars?|hoax|fraud|nonsense|obviously|truth is|praise (the lord|god)|hallelujah|amen|repent|be saved|you must believe|stupid|superstition)\b/i;
-const BANNED_ZH = /(證明了|謊言|騙局|騙人|迷信|童話|胡說|愚蠢|顯然|事實上神|讚美主|哈利路亞|阿們|悔改吧|信主得救|你必須相信)/;
+const BANNED_EN = /\b(proves?|proven|debunk\w*|myth(?!\w)|fairy[- ]?tale|a lie|liars?|hoax|fraud|nonsense|obviously|truth is|praise (the lord|god)|hallelujah|amen|repent|be saved|you must believe|stupid|superstition|ridiculous|absurd\w*|laughable|gullible|primitive|silly)\b/i;
+const BANNED_ZH = /(證明了|謊言|騙局|騙人|迷信|童話|胡說|愚蠢|顯然|事實上神|讚美主|哈利路亞|阿們|悔改吧|信主得救|你必須相信|荒謬|可笑|無知|愚昧|幼稚)/;
 // "tradition" points must say whose belief it is.
 const ATTRIB_EN = /\b(tradition\w*|believ\w*|hold|holds|regard|regards|teach\w*)\b/i;
 const ATTRIB_ZH = /(傳統|相信|持守|視之|認為)/;
@@ -35,6 +35,11 @@ C.CARDS.forEach(c => {
   ok(LABEL_KEYS.includes(c.label), t + 'has a valid card-level truth label');
   ['q', 'a'].forEach(k => ok(c[k] && c[k].en && c[k].zh, t + k + ' has EN and 繁中'));
   ok(Array.isArray(c.points) && c.points.length >= 3, t + 'has at least three points');
+  // GRILLING Q1d (AUTO): v1 depth is pinned until the founder answers Q1a.
+  const words = x => x.trim().split(/\s+/).length;
+  ok(c.points.length >= 4 && c.points.length <= 7, t + 'depth pin: 4–7 points (' + c.points.length + ')');
+  ok(words(c.a.en) <= 60, t + 'depth pin: answer ≤ 60 English words (' + words(c.a.en) + ')');
+  ok(words([c.q.en, c.a.en].concat(c.points.map(p => p.en)).join(' ')) <= 220, t + 'depth pin: card ≤ 220 English words');
   const used = new Set(c.points.map(p => p.label));
   ok(used.size >= 2, t + 'points use at least two truth labels (belief kept apart from scholarship)');
   ok(used.has(c.label), t + 'card label is one its own points carry');
@@ -186,7 +191,7 @@ ok(!/No content cards are published yet|no content cards are published yet/.test
 ok(!/未有內容卡出版/.test(I.zh.status + I.zh.statusBody), 'STATUS (繁中) no longer says no cards are published');
 ok(/拆解十問/.test(I.en.status) && /拆解十問/.test(I.zh.status), 'STATUS names the shipped seed pack');
 ok(/2026-12-07/.test(I.en.statusBody) && /2026-12-07/.test(I.zh.statusBody), 'STATUS body dates the release');
-ok(I.en.road.length === 3 && /Seed content pack/.test(I.en.road[0]), 'founding roadmap left intact');
+ok(I.en.road.length === 4 && I.zh.road.length === 4 && /Seed content pack/.test(I.en.road[0]), 'founding roadmap left intact, step 4 appended');
 ok(/function openFromHash/.test(page) && /searchParams\.set\("lang"/.test(page), 'URL = state: #q-<id> opens a card, ?lang= picks the language');
 ok(page.includes('property="og:image"') && page.includes('rel="canonical"'), 'link media card and canonical still present');
 ok(page.includes('<script src="' + SHARED_URL + '"></script>') && page.indexOf('/cards.js') < page.indexOf(SHARED_URL) && page.indexOf(SHARED_URL) < page.indexOf('src="/space.js"') && page.indexOf('/space.js') < page.indexOf('const I='),
@@ -197,11 +202,26 @@ ok(/OpenBibleSpace\.metHTML\(OpenBibleCards,LANG,readIds\(\)\)/.test(page) && /M
 ['en', 'zh'].forEach(l => ['spaceK', 'spaceH', 'spaceIntro'].forEach(k => ok(typeof I[l][k] === 'string' && I[l][k].length > 0, 'page string ' + l + '.' + k)));
 ok(/^Space live/.test(I.en.status) && /^Space 已上線/.test(I.zh.status), 'STATUS pill names the Space');
 ok(/Step 2 \(2026-12-07\): the Space/.test(I.en.statusBody) && /第 2 步（2026-12-07）：Space/.test(I.zh.statusBody), 'STATUS body records step 2');
-ok(/Grilling[^]*next/.test(I.en.statusBody) && /grilling/.test(I.zh.statusBody), 'STATUS names grilling as next');
-ok(/done 2026-12-07/.test(I.en.road[1]) && /next$/.test(I.en.road[2]) && /2026-12-07 完成/.test(I.zh.road[1]) && /下一步$/.test(I.zh.road[2]), 'ROADMAP: step 2 done, step 3 grilling next');
+ok(/done 2026-12-07/.test(I.en.road[1]) && /2026-12-07 完成/.test(I.zh.road[1]), 'ROADMAP: step 2 done');
 const readme = fs.readFileSync(path.join(__dirname, 'README.md'), 'utf8');
 ok(!/No content cards are published yet/.test(readme) && /拆解十問/.test(readme), 'README status matches the page');
 ok(/Space live/.test(readme) && /space\.js/.test(readme) && !/next roadmap step: Space/.test(readme), 'README records the Space');
+
+// --- roadmap step 3: the grilling record (GRILLING.md) ------------------------------------------
+const grill = fs.existsSync(path.join(__dirname, 'GRILLING.md')) ? fs.readFileSync(path.join(__dirname, 'GRILLING.md'), 'utf8') : '';
+ok(!!grill, 'GRILLING.md exists (ROADMAP says step 3 is done)');
+const decisions = [...grill.matchAll(/^- \*\*(Q\d[a-z]) — [^*]+\*\* \*\*(AUTO|OPEN|SETTLED)\b[^*]*\*\*(.*)$/gm)];
+const dLines = grill.split('\n').filter(x => /^- \*\*Q\d[a-z] — /.test(x));
+ok(dLines.length > 0 && decisions.length === dLines.length, 'every GRILLING decision carries a state (AUTO / OPEN / SETTLED): ' + decisions.length + '/' + dLines.length);
+ok(['Q1', 'Q2', 'Q3', 'Q4'].every(q => decisions.some(d => d[1].startsWith(q))), 'GRILLING answers all four questions of the order: depth, cross-religion scope, tone line, 繁中 register');
+decisions.filter(d => d[2] === 'OPEN').forEach(d => ok(/Recommended:/.test(d[3]), 'OPEN ' + d[1] + ' states a recommendation'));
+decisions.filter(d => d[2] === 'SETTLED').forEach(d => ok(/by the page/.test(d[3]) && /\(F\d+\)/.test(d[3]), 'SETTLED ' + d[1] + ' cites the page fact it rests on'));
+['Q1a', 'Q2a', 'Q3a', 'Q4a'].forEach(q => ok(decisions.some(d => d[1] === q && d[2] === 'OPEN'), 'product / tone call ' + q + ' is parked OPEN for the founder, not AUTO'));
+ok(/Step 4 = \*\*sources beyond the encyclopedia\*\*/.test(grill) && /^Sources beyond the encyclopedia/.test(I.en.road[3]) && /下一步$/.test(I.zh.road[3]), 'GRILLING step 4 == ROADMAP step 4 (sources beyond the encyclopedia), marked next');
+ok(/done 2026-12-10/.test(I.en.road[2]) && /2026-12-10 完成/.test(I.zh.road[2]) && /GRILLING\.md/.test(I.en.road[2]), 'ROADMAP marks step 3 (grilling) done and names the record');
+ok(/Step 3 \(2026-12-10\): grilling/.test(I.en.statusBody) && /第 3 步（2026-12-10）：grilling/.test(I.zh.statusBody), 'STATUS body records step 3');
+ok(!/Grilling[^.]*is next and not yet done/.test(I.en.statusBody) && !/下一步係 grilling/.test(I.zh.statusBody), 'STATUS no longer calls grilling next');
+ok(/Grilling done/.test(readme) && /GRILLING\.md/.test(readme), 'README records the grilling');
 
 // --- live ---------------------------------------------------------------------
 async function live() {
