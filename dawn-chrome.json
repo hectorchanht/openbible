@@ -1,0 +1,31 @@
+{
+  "$schema-note": "Props for the ONE shared Dawn chrome (https://dawnstudio.app/lib/dawn-chrome/v1/dawn-chrome.mjs). Edit here, then `node scripts/dawn-chrome.mjs sync`; CI runs `check`.",
+  "brand": {
+    "name": "OpenBible",
+    "logo": "/favicon.svg",
+    "href": "/",
+    "html": "<span>OpenBible</span><span class=\"hall\" data-i18n=\"hall\"></span>"
+  },
+  "accent": "#b3a6ec",
+  "line": "var(--line)",
+  "maxWidth": "720px",
+  "inset": "0",
+  "header": {
+    "actions": "<div class=\"lang-switch\" role=\"group\" aria-label=\"Language\"><button type=\"button\" id=\"btn-en\" aria-pressed=\"true\">EN</button><button type=\"button\" id=\"btn-zh\" aria-pressed=\"false\">繁中</button></div>"
+  },
+  "footer": {
+    "links": [
+      {
+        "href": "https://dawnstudio.app/examples",
+        "label": "Examples"
+      },
+      {
+        "href": "https://dawnstudio.app/canon",
+        "label": "Canon"
+      }
+    ]
+  },
+  "pages": [
+    "index.html"
+  ]
+}
