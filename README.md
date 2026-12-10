@@ -8,12 +8,13 @@ OpenBible opens the Bible and takes it apart — how it was written, by whom, an
 
 Founding brief: `~/openbible-idea-2026-11-21.md` in the Dawn workspace (filed 2026-11-21). Single static page, no trackers, EN / 繁中 toggle.
 
-Status: Seed content pack live (2026-12-07) — 拆解十問, ten dissection cards, each card and every point truth-labelled, quotations one verse each (KJV / 和合本) and linked, every card sourced. Grilling not yet done; next roadmap step: Space.
+Status: Space live (2026-12-07) — roadmap step 2. Readers mark which of the ten questions (拆解十問) they have read, keep their own note per question, and see which of the four truth labels they have met; device-local only, nothing sent. Step 1, the seed content pack (2026-12-07): ten dissection cards, each card and every point truth-labelled, quotations one verse each (KJV / 和合本) and linked, every card sourced. Next roadmap step: grilling (depth, cross-religion scope, tone line) — not yet done.
 
 ## Files
 
 - `index.html` — the page (EN / 繁中, `?lang=en|zh`, `#q-<id>` opens a question).
 - `cards.js` — the ten cards (data + pure render). Edit content here.
-- `test.js` — guardrail seam tests: `node test.js` (offline, runs in CI) and `node test.js --live` (deployed files match this checkout by MD5, every source link resolves, every quotation is verbatim from its linked translation).
+- `space.js` — the Space: config only for the one shared Dawn Space module (`https://dawnstudio.app/lib/dawn-space/v1/dawn-space.js`, repo dawn-studio `lib/dawn-space/v1/`). Rows = `cards.js` card ids; key `openbible-space-v1`; adds the truth-labels-met view (read-only over the cards).
+- `test.js` — guardrail seam tests: `node test.js` (offline, runs in CI) and `node test.js --live` (deployed files match this checkout by MD5, every source link resolves, every quotation is verbatim from its linked translation, the shared Space module matches its pinned MD5, every Space bridge resolves). `OPENBIBLE_BASE=<preview url> node test.js --live` checks a preview deploy.
 
 Deploy: push to `main` (Cloudflare serves the repo root).

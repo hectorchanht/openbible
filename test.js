@@ -88,6 +88,93 @@ ok(LABEL_KEYS.every(k => C.CARDS.some(c => c.points.some(p => p.label === k))), 
 ok(C.legend('zh').split('class="lbl lbl-').length - 1 === 4, 'legend shows the four labels');
 ok(C.render('en').includes('&lt;') === false, 'render escapes and data has nothing to escape');
 
+// --- the shared Dawn Space module: load the exact pinned bytes, or fail loudly ---------------
+// The Space is https://dawnstudio.app/lib/dawn-space/v1/dawn-space.js (repo dawn-studio). This pin turns red
+// the moment the shared copy changes, so every change there is re-read here before it is called fine.
+// DAWN_SPACE_FILE=<path> tests against a local checkout; DAWN_SPACE_URL=<url> against a preview.
+const SHARED_URL = 'https://dawnstudio.app/lib/dawn-space/v1/dawn-space.js';
+const SHARED_MD5 = '49692b9e6639cc562293aa41bde9fea5';
+function loadShared() {
+  let src;
+  if (process.env.DAWN_SPACE_FILE) src = fs.readFileSync(process.env.DAWN_SPACE_FILE);
+  else src = require('child_process').execFileSync(process.execPath, ['-e',
+    'fetch(process.argv[1],{cache:"no-store"}).then(r=>{if(!r.ok)throw new Error("HTTP "+r.status);return r.arrayBuffer()}).then(b=>process.stdout.write(Buffer.from(b))).catch(e=>{console.error(e.message);process.exit(1)})',
+    (process.env.DAWN_SPACE_URL || SHARED_URL) + '?v=' + Date.now()]);
+  const md5 = crypto.createHash('md5').update(src).digest('hex');
+  ok(md5 === SHARED_MD5, 'shared Dawn Space md5 ' + md5 + ' == pinned ' + SHARED_MD5);
+  const m = { exports: {} };
+  new Function('module', 'window', src.toString('utf8'))(m, undefined);
+  return m.exports;
+}
+global.DawnSpace = loadShared();
+
+// --- the Space (roadmap step 2) ---------------------------------------------------------------
+// Failing-if-broken: the Space leaks data, copies card text, invents or changes a truth label,
+// loses entries silently, or stops being the shared module (config only here).
+const SP = require('./space.js');
+const SIMPLIFIED = /[们这说时对为发见么样经现还进动过实观问题门开关读认识应该图书语简体软]/;
+const spSrc = fs.readFileSync(path.join(__dirname, 'space.js'), 'utf8');
+const spCode = spSrc.replace(/\/\*[\s\S]*?\*\//, '');
+ok(!/\bfetch\s*\(|XMLHttpRequest|sendBeacon|WebSocket|EventSource|\bDA\.|posthog|navigator\.|document\.cookie|import\s*\(/i.test(spCode),
+  'privacy: space.js makes no network call and never touches analytics or cookies');
+ok(!/function parse|getItem|setItem|createObjectURL/.test(spSrc), 'space.js is config only: storage / import / export rules live in the shared module');
+ok(SP.KEY === 'openbible-space-v1', 'storage key is openbible-space-v1');
+ok(/getElementById\('sp'\)/.test(spSrc) && /could not load/.test(spSrc), 'if the shared module fails to load, the Space section says so');
+C.CARDS.forEach(c => ok(!spCode.includes("'" + c.id + "'") && !spCode.includes(c.q.en) && !spCode.includes(c.q.zh) && !spCode.includes(c.a.en.slice(0, 40)),
+  'one source: space.js holds no copy of card ' + c.id));
+ok(LABEL_KEYS.every(k => !spCode.includes(C.LABELS[k].en) && !spCode.includes(C.LABELS[k].zh)), 'space.js holds no truth-label wording of its own (reads cards.js)');
+// rows = cards.js card ids, in pack order
+['en', 'zh'].forEach(l => {
+  const pk = SP.packFrom(C, l);
+  ok(JSON.stringify(pk.map(r => r.id)) === JSON.stringify(ids), l + ': Space rows are the cards.js ids, in pack order');
+  ok(pk.every((r, i) => r.title === C.CARDS[i].q[l]), l + ': Space row titles are the cards\' own questions');
+});
+// model (shared): read + note, round-trip, malformed refused, orphans kept
+const st = SP.empty();
+SP.setDone(st, 'canon', true); SP.setDone(st, 'exodus', true); SP.setNote(st, 'jesus', 'Tacitus — which book?');
+ok(SP.progress(st, ids).done === 2 && SP.progress(st, ids).total === 10, 'progress counts questions read of ten');
+const rt = SP.parse(SP.serialize(st)); ok(!rt.error && JSON.stringify(rt.state) === JSON.stringify(st), 'export -> import round-trips exactly');
+['nope', '{"v":2,"progress":{}}', '{"v":1,"progress":{"Bad Id":{}}}', '{"v":1,"progress":{"canon":{"done":"yes"}}}'].forEach(bad =>
+  ok(!!SP.parse(bad).error && !SP.parse(bad).state, 'malformed import refused whole: ' + bad));
+const orph = SP.parse('{"v":1,"progress":{"retired":{"done":true,"note":"kept"}}}').state;
+ok(orph && SP.progress(orph, ids).orphans === 1 && orph.progress.retired.note === 'kept', 'entries for unpublished questions are kept and counted, not dropped');
+const mem = () => { const m = {}; return { getItem: k => (k in m ? m[k] : null), setItem: (k, v) => { m[k] = String(v); }, removeItem: k => { delete m[k]; }, m }; };
+const lsm = mem(); const store = SP.store(lsm);
+ok(store.persistent && store.save(st) && JSON.stringify(SP.store(lsm).load()) === JSON.stringify(st), 'store saves and reloads under its own key');
+ok(Object.keys(lsm.m).every(k => k === SP.KEY), 'store writes only its own key');
+lsm.m[SP.KEY] = '{corrupt'; const cs = SP.store(lsm);
+ok(cs.load() && cs.bad && cs.save(SP.setDone(SP.empty(), 'canon', true)) === false && lsm.m[SP.KEY] === '{corrupt', 'no silent loss: unreadable stored data is flagged and never overwritten');
+store.clear(); ok(!(SP.KEY in lsm.m), 'forget erases the stored Space');
+const dead = SP.store({ getItem() { throw new Error('x'); }, setItem() { throw new Error('blocked'); }, removeItem() {} });
+ok(!dead.persistent && SP.renderHTML('en', st, SP.packFrom(C, 'en'), false).includes('class="sp-warn"'), 'blocked storage is detected and the page says so');
+// truth labels met: computed from the cards, never added or changed
+const before = JSON.stringify(C.CARDS);
+const met = SP.labelsMet(C, ['canon', 'exodus']);
+ok(JSON.stringify(met.map(m => m.label)) === JSON.stringify(Object.keys(C.LABELS)), 'labels met lists exactly the four cards.js labels, in order');
+met.forEach(m => {
+  const want = C.CARDS.filter(c => ['canon', 'exodus'].includes(c.id) && (c.label === m.label || c.points.some(p => p.label === m.label))).length;
+  ok(m.cards === want, 'labels met: ' + m.label + ' counted from the cards themselves (' + m.cards + ')');
+});
+ok(SP.labelsMet(C, []).every(m => m.cards === 0), 'nothing read → no label met');
+ok(SP.labelsMet(C, ids).every(m => m.cards > 0), 'all ten read → all four labels met');
+ok(JSON.stringify(C.CARDS) === before, 'the Space never changes a card or a truth label');
+['en', 'zh'].forEach((l, i) => {
+  const h = SP.metHTML(C, l, ['canon']);
+  ok(LABEL_KEYS.every(k => h.includes('class="lbl lbl-' + k + '"') && h.includes(C.LABELS[k][l])), l + ': labels met renders the four labels with the cards.js wording');
+  ok(/data-met="consensus"/.test(h) && /class="met" data-met="consensus"/.test(h), l + ': a label carried by a read card shows as met');
+  ok(SP.metHTML(C, l, []).includes(SP.MET[l].none), l + ': with nothing read, labels met says how to begin');
+  const r = SP.renderHTML(l, st, SP.packFrom(C, l), true);
+  ok((r.match(/class="sp-row"/g) || []).length === 10, l + ': one Space row per card');
+  ids.forEach(id => ok(r.includes('href="#q-' + id + '"'), l + ': Space row links to #q-' + id));
+  ok(SP.BRIDGES.every(b => r.includes('href="' + b.url + '"')), l + ': every bridge renders');
+  ok(!/<script|data-cta/i.test(r + h), l + ': Space has no script and no analytics hooks');
+  ok(/ checked>/.test(r) && r.includes('Tacitus — which book?'), l + ': saved state is shown back');
+});
+ok(!SP.renderHTML('en', SP.setNote(SP.empty(), 'canon', '</textarea><img src=x onerror=alert(1)>'), SP.packFrom(C, 'en'), true).includes('<img'), 'reader notes are escaped');
+ok(Object.keys(SP.UI.en).every(k => SP.UI.zh[k]) && Object.keys(SP.UI.zh).every(k => SP.UI.en[k]), 'every Space string has EN and 繁中');
+Object.keys(SP.UI.zh).concat(Object.keys(SP.MET.zh)).forEach(k => ok(!SIMPLIFIED.test((SP.UI.zh[k] || '') + (SP.MET.zh[k] || '')), 'Space string ' + k + ' 繁中 has no Simplified characters'));
+SP.BRIDGES.forEach(b => ok(b.en && b.zh && !SIMPLIFIED.test(b.zh) && /^https:\/\/[a-z]+\.dawnstudio\.app\//.test(b.url), 'bridge ' + b.id + ' is a Dawn https URL with EN + 繁中'));
+
 // --- page ---------------------------------------------------------------------
 const page = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
 ok(page.includes('<script src="/cards.js"></script>'), 'page loads cards.js');
@@ -102,19 +189,35 @@ ok(/2026-12-07/.test(I.en.statusBody) && /2026-12-07/.test(I.zh.statusBody), 'ST
 ok(I.en.road.length === 3 && /Seed content pack/.test(I.en.road[0]), 'founding roadmap left intact');
 ok(/function openFromHash/.test(page) && /searchParams\.set\("lang"/.test(page), 'URL = state: #q-<id> opens a card, ?lang= picks the language');
 ok(page.includes('property="og:image"') && page.includes('rel="canonical"'), 'link media card and canonical still present');
+ok(page.includes('<script src="' + SHARED_URL + '"></script>') && page.indexOf('/cards.js') < page.indexOf(SHARED_URL) && page.indexOf(SHARED_URL) < page.indexOf('src="/space.js"') && page.indexOf('/space.js') < page.indexOf('const I='),
+  'page loads cards.js, then the one shared Dawn Space module (by URL, never a copy), then space.js, then its own script');
+ok(/<section class="block" id="space">/.test(page) && /<div id="sp"><\/div><div id="sp-met"><\/div>/.test(page), 'page has the Space section (#space deep link) with labels met');
+ok(/OpenBibleSpace\.mount\(sp,l,OpenBibleSpace\.packFrom\(OpenBibleCards,l\)/.test(page) && /mountSpace\(l\);/.test(page), 'page mounts the Space from cards.js on every language switch');
+ok(/OpenBibleSpace\.metHTML\(OpenBibleCards,LANG,readIds\(\)\)/.test(page) && /MutationObserver\(drawMet\)/.test(page), 'labels met follows every tick, load and forget');
+['en', 'zh'].forEach(l => ['spaceK', 'spaceH', 'spaceIntro'].forEach(k => ok(typeof I[l][k] === 'string' && I[l][k].length > 0, 'page string ' + l + '.' + k)));
+ok(/^Space live/.test(I.en.status) && /^Space 已上線/.test(I.zh.status), 'STATUS pill names the Space');
+ok(/Step 2 \(2026-12-07\): the Space/.test(I.en.statusBody) && /第 2 步（2026-12-07）：Space/.test(I.zh.statusBody), 'STATUS body records step 2');
+ok(/Grilling[^]*next/.test(I.en.statusBody) && /grilling/.test(I.zh.statusBody), 'STATUS names grilling as next');
+ok(/done 2026-12-07/.test(I.en.road[1]) && /next$/.test(I.en.road[2]) && /2026-12-07 完成/.test(I.zh.road[1]) && /下一步$/.test(I.zh.road[2]), 'ROADMAP: step 2 done, step 3 grilling next');
 const readme = fs.readFileSync(path.join(__dirname, 'README.md'), 'utf8');
 ok(!/No content cards are published yet/.test(readme) && /拆解十問/.test(readme), 'README status matches the page');
+ok(/Space live/.test(readme) && /space\.js/.test(readme) && !/next roadmap step: Space/.test(readme), 'README records the Space');
 
 // --- live ---------------------------------------------------------------------
 async function live() {
-  const BASE = 'https://openbible.dawnstudio.app';
+  const BASE = process.env.OPENBIBLE_BASE || 'https://openbible.dawnstudio.app';
   const md5 = b => crypto.createHash('md5').update(b).digest('hex');
   const get = async (u) => { const r = await fetch(u, { headers: { 'user-agent': 'Mozilla/5.0 (openbible-test)' }, redirect: 'follow' }); return { status: r.status, body: Buffer.from(await r.arrayBuffer()) }; };
-  for (const f of ['index.html', 'cards.js']) {
+  for (const f of ['index.html', 'cards.js', 'space.js']) {
     const r = await get(BASE + '/' + (f === 'index.html' ? '' : f) + '?v=' + Date.now());
     const local = fs.readFileSync(path.join(__dirname, f));
     ok(r.status === 200, 'live ' + f + ' is 200');
     ok(md5(r.body) === md5(local), 'live ' + f + ' matches this checkout (md5 ' + md5(local) + ' vs ' + md5(r.body) + ')');
+  }
+  { const r = await get(SHARED_URL + '?v=' + Date.now()); ok(r.status === 200 && md5(r.body) === SHARED_MD5, 'live shared Dawn Space md5 ' + md5(r.body) + ' == pinned ' + SHARED_MD5); }
+  for (const b of SP.BRIDGES) {
+    const r = await get(b.url.split('#')[0]);
+    ok(r.status === 200 && (!b.anchor || r.body.toString('utf8').includes('id="' + b.anchor + '"')), 'live bridge ' + b.id + ' resolves' + (b.anchor ? ' with #' + b.anchor : '') + ': ' + b.url);
   }
   const urls = new Set();
   C.CARDS.forEach(c => c.sources.forEach(s => urls.add(s.url)));
