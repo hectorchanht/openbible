@@ -89,6 +89,12 @@ ok(LABEL_KEYS.every(k => C.CARDS.some(c => c.points.some(p => p.label === k))), 
   const verses = html.match(/data-translation="([A-Z]+)"/g) || [];
   ok(verses.length > 0 && verses.every(v => v.includes(lang === 'zh' ? 'CUVMPT' : 'KJV')), lang + ': quotations use ' + (lang === 'zh' ? '和合本' : 'KJV'));
   ok(!/<script/i.test(html), lang + ': rendered cards contain no script');
+  // T17 seam: the data-design-lint="skip" opt-out is only true while every card is a CLOSED <details>
+  // whose summary holds just number + question + label (the preview) and all body text sits in .qbody.
+  const cards = html.split('<article ').slice(1);
+  ok(cards.length === 10 && cards.every(a => /^class="qcard" [^>]*data-design-lint="skip">\s*<details><summary>/.test(a)), lang + ': T17 — every card carries the skip and opens straight into a closed <details>');
+  ok(!/<details[^>]*\bopen\b/.test(html), lang + ': T17 — no card renders open by default');
+  ok(cards.every(a => { const s = a.slice(a.indexOf('<summary>'), a.indexOf('</summary>')); return !/class="(ans|pts|pt|src)"/.test(s) && a.indexOf('<div class="qbody">') > a.indexOf('</summary>'); }), lang + ': T17 — summary holds no body text; answer, points and sources live in .qbody behind open');
 });
 ok(C.legend('zh').split('class="lbl lbl-').length - 1 === 4, 'legend shows the four labels');
 ok(C.render('en').includes('&lt;') === false, 'render escapes and data has nothing to escape');

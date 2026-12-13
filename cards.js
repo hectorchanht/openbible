@@ -367,7 +367,10 @@
     var src = c.sources.map(function (s) {
       return '<li><a href="' + esc(s.url) + '" target="_blank" rel="noopener">' + esc(s.title) + '</a></li>';
     }).join('');
-    return '<article class="qcard" id="q-' + c.id + '" data-label="' + c.label + '">' +
+    // T17 (conv-463) opt-out: the card is a closed <details> — only the summary (number, question, label)
+    // is painted until opened, so the preview is already 2–3 lines with the full text behind open.
+    // The lint counts text rects inside a closed <details>, hence the skip. test.js pins "closed by default".
+    return '<article class="qcard" id="q-' + c.id + '" data-label="' + c.label + '" data-design-lint="skip">' +
       '<details><summary><span class="qn">' + (n < 10 ? '0' + n : n) + '</span><span class="qt">' + esc(c.q[lang]) + '</span>' + pill(c.label, lang) + '</summary>' +
       '<div class="qbody"><p class="ans">' + esc(c.a[lang]) + '</p><ul class="pts">' + pts + '</ul>' +
       '<div class="src"><h4>' + UI[lang].sources + '</h4><ul>' + src + '</ul></div>' +
