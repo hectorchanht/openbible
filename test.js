@@ -209,6 +209,31 @@ ok(/OpenBibleSpace\.metHTML\(OpenBibleCards,LANG,readIds\(\)\)/.test(page) && /M
 ok(/^Space live/.test(I.en.status) && /^Space 已上線/.test(I.zh.status), 'STATUS pill names the Space');
 ok(/Step 2 \(2026-12-07\): the Space/.test(I.en.statusBody) && /第 2 步（2026-12-07）：Space/.test(I.zh.statusBody), 'STATUS body records step 2');
 ok(/done 2026-12-07/.test(I.en.road[1]) && /2026-12-07 完成/.test(I.zh.road[1]), 'ROADMAP: step 2 done');
+// --- design lint seams (T3 icon surround, T7 explanation behind <details>) ----------------------
+// Failing-if-broken: the installed app icon loses its black surround / maskable twin, or the Space's
+// explanations come back onto the surface beside its controls.
+{
+  const man = JSON.parse(fs.readFileSync(path.join(__dirname, 'site.webmanifest'), 'utf8'));
+  const pngSize = f => { const b = fs.readFileSync(path.join(__dirname, f)); return b.readUInt32BE(0) === 0x89504e47 ? [b.readUInt32BE(16), b.readUInt32BE(20), b[25]] : null; };
+  const anyIcons = man.icons.filter(i => !/maskable/.test(i.purpose || ''));
+  const mask = man.icons.filter(i => /maskable/.test(i.purpose || ''));
+  ok(/^#0a0a0b$/i.test(man.background_color), 'T3: manifest splash background is the dark page colour');
+  ok(mask.length === 1 && !anyIcons.some(i => i.src === mask[0].src), 'T3: manifest has its own maskable icon (not the regular file)');
+  man.icons.forEach(i => { const sz = pngSize(i.src.replace(/^\//, '')); const [w, h] = i.sizes.split('x').map(Number);
+    ok(sz && sz[0] === w && sz[1] === h && sz[2] === 2, 'T3: ' + i.src + ' is an opaque RGB PNG of its declared ' + i.sizes); });
+  ok(fs.existsSync(path.join(__dirname, 'scripts/make-icons.mjs')), 'T3: icons are regenerated from one source (scripts/make-icons.mjs)');
+  // space.js passes its strings straight into the shared module: read them from the source (en block first, then zh).
+  const spaceString = (l, k) => { const all = [...spSrc.matchAll(new RegExp('\\b' + k + ": '([^']*)'", 'g'))].map(m => m[1]); return all.length === 2 ? all[l === 'en' ? 0 : 1] : 'x'.repeat(99); };
+  const weight = t => [...t].reduce((n, ch) => n + (/[　-鿿豈-﫿]/.test(ch) ? 2 : 1), 0);
+  ['en', 'zh'].forEach(l => ['privacy', 'account'].forEach(k => ok(weight(spaceString(l, k)) < 80,
+    'T7: Space ' + l + '.' + k + ' stays a short line on the surface (full text behind <details>)')));
+  ok(/<p class="sp-lead" data-i18n="spaceLead"><\/p><details class="sp-about"><summary data-i18n="spaceAboutS"><\/summary><p data-i18n="spaceIntro"><\/p><p data-i18n="spaceMore"><\/p><\/details><div id="sp">/.test(page),
+    'T7: the Space intro and privacy detail sit behind a <details>, above the Space');
+  ok(/\.sp-about:not\(\[open\]\)>:not\(summary\)\{display:none\}/.test(page), 'T7: closed Space details body is display:none (not measurable as visible)');
+  ['en', 'zh'].forEach(l => { ok(weight(I[l].spaceLead) < 80, 'T7: page ' + l + '.spaceLead is a short line');
+    ['spaceAboutS', 'spaceMore'].forEach(k => ok(typeof I[l][k] === 'string' && I[l][k].length > 0, 'page string ' + l + '.' + k)); });
+  ok(/Dawn 帳戶/.test(I.zh.spaceMore) && /analytics/.test(I.en.spaceMore) && !SIMPLIFIED.test(I.zh.spaceMore + I.zh.spaceLead + I.zh.spaceAboutS), 'T7: the moved privacy/account text is kept in full, 繁中 only');
+}
 const readme = fs.readFileSync(path.join(__dirname, 'README.md'), 'utf8');
 ok(!/No content cards are published yet/.test(readme) && /拆解十問/.test(readme), 'README status matches the page');
 ok(/Space live/.test(readme) && /space\.js/.test(readme) && !/next roadmap step: Space/.test(readme), 'README records the Space');
@@ -234,7 +259,7 @@ async function live() {
   const BASE = process.env.OPENBIBLE_BASE || 'https://openbible.dawnstudio.app';
   const md5 = b => crypto.createHash('md5').update(b).digest('hex');
   const get = async (u) => { const r = await fetch(u, { headers: { 'user-agent': 'Mozilla/5.0 (openbible-test)' }, redirect: 'follow' }); return { status: r.status, body: Buffer.from(await r.arrayBuffer()) }; };
-  for (const f of ['index.html', 'cards.js', 'space.js']) {
+  for (const f of ['index.html', 'cards.js', 'space.js', 'site.webmanifest', 'icon-512.png', 'icon-maskable-512.png']) {
     const r = await get(BASE + '/' + (f === 'index.html' ? '' : f) + '?v=' + Date.now());
     const local = fs.readFileSync(path.join(__dirname, f));
     ok(r.status === 200, 'live ' + f + ' is 200');

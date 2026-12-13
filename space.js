@@ -40,7 +40,7 @@
     ],
     strings: {
       en: {
-        privacy: 'Your Space lives only in this browser. Nothing you tick or write here is sent to Dawn or anyone else — not even to our anonymous page analytics. No account, no sign-up.',
+        privacy: 'Private to this browser — nothing is sent anywhere.', // full text: index.html I.*.spaceMore (behind <details>, design lint T7)
         progress: 'questions read', of: 'of', notePh: 'What I make of it, or still want to ask…', noteLabel: 'Your note',
         done: 'I have read this',
         tools: 'Keep or move your Space', exp: 'Download a copy', imp: 'Load a copy', forget: 'Forget everything on this device',
@@ -50,10 +50,10 @@
         badStore: 'The Space saved in this browser could not be read, so it was left untouched and nothing new is saved over it. Load a copy, or forget it to start fresh.',
         badFile: 'That file is not an OpenBible Space copy: ', orphans: 'entries kept for questions no longer published',
         bridges: 'Bridges to the rest of Dawn',
-        account: 'One Dawn account to carry your Space across devices is planned, not built. Until then, move it with a downloaded copy.'
+        account: 'Across devices: a Dawn account is planned — move a copy until then.'
       },
       zh: {
-        privacy: '你的 Space 只存於此瀏覽器。你在此剔選或寫下的任何內容，均不會傳給 Dawn 或任何人——連我們的匿名網頁分析亦收不到。無須帳戶或註冊。',
+        privacy: '只存於此瀏覽器，不會傳出任何內容。',
         progress: '問已讀', of: '／', notePh: '我的看法，或仍想追問之處……', noteLabel: '你的筆記',
         done: '我已讀過',
         tools: '保存或搬走你的 Space', exp: '下載副本', imp: '載入副本', forget: '在此裝置忘記一切',
@@ -63,7 +63,7 @@
         badStore: '此瀏覽器所存的 Space 無法讀取，故原封不動，亦不會以新內容覆蓋。請載入副本，或忘記它重新開始。',
         badFile: '此檔案並非 OpenBible Space 副本：', orphans: '條紀錄屬已下架問題，照樣保留',
         bridges: '通往 Dawn 其他部分',
-        account: '以一個 Dawn 帳戶在不同裝置帶上你的 Space——已計劃，未建成。在此之前，請以下載副本搬移。'
+        account: '跨裝置 Dawn 帳戶：計劃中，暫以副本搬移。'
       }
     }
   });
