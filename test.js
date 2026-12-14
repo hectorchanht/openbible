@@ -285,6 +285,9 @@ async function live() {
   }
 }
 
+// --- behaviour (cards.js render, page script, analytics) — see test-units.js ---
+require('./test-units.js')(ok);
+
 (async () => {
   if (process.argv.includes('--live')) await live();
   console.log((failed ? 'FAILED ' : 'ok ') + passed + ' passed, ' + failed + ' failed');
