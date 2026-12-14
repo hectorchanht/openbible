@@ -91,7 +91,9 @@ function makePage(opts) {
   const cardEls = {};
   const plain = id => ({ id, innerHTML: '', textContent: '', attrs: {}, setAttribute(k, v) { this.attrs[k] = String(v); }, getAttribute(k) { return this.attrs[k]; }, addEventListener(t, f, c) { (listeners[id + ':' + t] = listeners[id + ':' + t] || []).push(f); } });
   const els = {};
-  ['qs', 'legend', 'what', 'road', 'btn-en', 'btn-zh'].forEach(id => { els[id] = plain(id); });
+  ['qs', 'legend', 'what', 'road', 'btn-en', 'btn-zh'].concat(opts.space ? ['sp', 'sp-met'] : []).forEach(id => { els[id] = plain(id); });
+  const mounts = [];
+  const observed = [];
   const i18n = [...PAGE.matchAll(/data-i18n="([^"]+)"/g)].map(m => { const e = plain(null); e.attrs['data-i18n'] = m[1]; return e; });
   // #qs innerHTML setter: re-rendering replaces every card element (old <details> state is gone)
   let qsHtml = '';
@@ -125,6 +127,7 @@ function makePage(opts) {
       querySelectorAll: sel => {
         if (sel === '[data-i18n]') return i18n;
         if (sel === '#qs details[open]') return Object.values(cardEls).map(a => a.details).filter(d => d.open);
+        if (sel === '#sp .sp-row input[data-sp="done"]:checked') return (opts.checked || []).map(id => ({ closest: () => ({ getAttribute: () => id }) }));
         throw new Error('stub: unexpected selector ' + sel);
       }
     },
@@ -132,11 +135,20 @@ function makePage(opts) {
   };
   g.window = g;
   vm.runInNewContext(CARDS_SRC, g, { filename: 'cards.js' });
+  if (opts.space) {
+    // Stand-in for space.js (the real one needs the shared Dawn Space module from the network; test.js covers it).
+    g.MutationObserver = class { constructor(f) { this.f = f; } observe(t, o) { observed.push({ t, o, f: this.f }); } };
+    g.OpenBibleSpace = {
+      packFrom: (C, l) => C.CARDS.map(c => ({ id: c.id, title: c.q[l === 'zh' ? 'zh' : 'en'] })),
+      mount: (sp, l, pack, ls, doc) => { let lsOk; try { ls.getItem('openbible-space-v1'); lsOk = true; } catch (e) { lsOk = false; } mounts.push({ sp, l, pack, lsOk, doc }); },
+      metHTML: (C, l, ids) => 'met:' + l + ':' + ids.join(',')
+    };
+  }
   if (opts.withDA !== false) g.DA = { track: (e, p) => tracked.push([e, p]) };
   vm.runInNewContext(PAGE_JS, g, { filename: 'index.html#page-script' });
   const fire = (key, ev) => (listeners[key] || []).forEach(f => f(ev));
   return {
-    g, url, store, replaced, tracked, els, cardEls, i18n,
+    g, url, store, replaced, tracked, els, cardEls, i18n, mounts, observed,
     lang: () => g.document.documentElement.lang,
     click: id => fire(id + ':click', {}),
     fireToggle: ev => fire('qs:toggle', ev),
@@ -211,6 +223,35 @@ function pageTests(ok, known) {
   ok(!crashed, 'unknown, malformed or foreign hashes are ignored without error' + (crashed ? ': ' + crashed.message : ''));
   ok(Object.values(d.cardEls).filter(a => a.details.open).length === 2, 'ignored hashes open nothing');
 
+  // --- added 2026-12-14: page ↔ Space wiring (mount per language, labels met follow the ticks)
+  const sp = makePage({ space: true, checked: ['canon', 'exodus'] });
+  ok(sp.mounts.length === 1 && sp.mounts[0].l === 'en' && sp.mounts[0].sp === sp.els.sp && sp.mounts[0].lsOk === true, 'space: first paint mounts the Space once, in English, with working storage');
+  ok(sp.mounts[0].pack.map(r => r.id).join(',') === ids.join(','), 'space: the Space rows are the ten cards, in pack order');
+  ok(sp.els['sp-met'].innerHTML === 'met:en:canon,exodus', 'space: labels met are drawn from the ticked rows on first paint');
+  ok(sp.observed.length === 1 && sp.observed[0].t === sp.els.sp && sp.observed[0].o.childList === true, 'space: a MutationObserver redraws labels met when the Space re-renders');
+  sp.click('btn-zh');
+  ok(sp.mounts.length === 2 && sp.mounts[1].l === 'zh' && sp.mounts[1].pack[0].title === loadCards().CARDS[0].q.zh, 'space: switching to 繁中 remounts the Space with 繁中 rows');
+  ok(sp.els['sp-met'].innerHTML === 'met:zh:canon,exodus', 'space: labels met follow the language switch');
+  sp.g.document.querySelectorAll = (orig => sel => (sel.startsWith('#sp ') ? [] : orig(sel)))(sp.g.document.querySelectorAll);
+  (sp.observed[0].f)();
+  ok(sp.els['sp-met'].innerHTML === 'met:zh:', 'space: unticking everything and redrawing empties labels met');
+  const spb = makePage({ space: true, noStorage: true });
+  ok(spb.mounts.length === 1 && spb.mounts[0].lsOk === false, 'space: blocked storage reaches the Space as a throwing store (so it can say so), page does not crash');
+  ok(makePage({ space: false }).mounts.length === 0, 'space: no #sp element → nothing mounted, no crash');
+
+  // space.js when the shared Dawn Space module failed to load: say so in #sp, export nothing.
+  const SPACE_SRC = fs.readFileSync(path.join(ROOT, 'space.js'), 'utf8');
+  const spEl = { innerHTML: '' };
+  const sg = { document: { getElementById: id => (id === 'sp' ? spEl : null) } }; sg.window = sg;
+  let spCrash = null;
+  try { vm.runInNewContext(SPACE_SRC, sg, { filename: 'space.js' }); } catch (e) { spCrash = e; }
+  ok(!spCrash && /class="sp-warn"/.test(spEl.innerHTML) && /could not load/.test(spEl.innerHTML) && /無法載入/.test(spEl.innerHTML), 'space.js: shared module missing → #sp says so in EN and 繁中, no throw');
+  ok(!('OpenBibleSpace' in sg), 'space.js: shared module missing → no half-built OpenBibleSpace (page skips the Space)');
+  const sg2 = { document: { getElementById: () => null } }; sg2.window = sg2;
+  let spCrash2 = null;
+  try { vm.runInNewContext(SPACE_SRC, sg2, { filename: 'space.js' }); } catch (e) { spCrash2 = e; }
+  ok(!spCrash2, 'space.js: shared module missing and no #sp → no throw');
+
   // --- the page script must not need analytics
   let noDA = null;
   try { const n = makePage({ withDA: false }); n.toggle(id0, true); noDA = n.url.hash; } catch (e) { noDA = e; }
@@ -228,7 +269,7 @@ function makeDA(opts) {
   const g = {
     console, JSON, Date, Math, Object, String, parseInt, Array, URL,
     Blob: class { constructor(parts) { this.text = parts.join(''); } },
-    location: { pathname: '/', href: 'https://openbible.dawnstudio.app/', host: 'openbible.dawnstudio.app' },
+    location: { pathname: '/', href: 'https://openbible.dawnstudio.app/', host: 'openbible.dawnstudio.app', origin: 'https://openbible.dawnstudio.app' },
     navigator: {
       doNotTrack: opts.dnt || null,
       sendBeacon: opts.noBeacon ? undefined : (u, b) => { beacons.push({ url: u, body: JSON.parse(b.text) }); return true; }
@@ -250,7 +291,7 @@ function makeDA(opts) {
     }
   };
   g.window = g;
-  vm.runInNewContext(DA_JS, g, { filename: 'index.html#analytics' });
+  vm.runInNewContext(opts.src || DA_JS, g, { filename: 'index.html#analytics' });
   const events = () => beacons.concat(fetches).flatMap(b => b.body.batch.map(e => e.event));
   return { g, DA: g.DA, store, beacons, fetches, events, winL, docL, intervals };
 }
@@ -267,7 +308,7 @@ function analyticsTests(ok, known) {
   ok(ev.properties.page === '/' && ev.properties.game === 'openbible' && ev.properties.lang === 'en', 'analytics: pageview carries page, product and lang');
   ok(ev.distinct_id === a.store['dawn-anon-id'] && /^[0-9a-f-]{36}$/.test(ev.distinct_id), 'analytics: distinct_id is the stored anonymous UUID');
   const keys = Object.keys(ev.properties).sort().join(',');
-  ok(keys === '$lib,$lib_version,game,game_version,is_returning,lang,page,platform,product_type,session_id', 'analytics: pageview sends only the whitelisted properties: ' + keys);
+  ok(keys === '$geoip_disable,$ip,$lib,$lib_version,$process_person_profile,game,game_version,is_returning,lang,page,platform,product_type,session_id', 'analytics: pageview sends only the whitelisted properties: ' + keys);
 
   // Queue flushes at 10 events
   const b = makeDA();
@@ -283,9 +324,8 @@ function analyticsTests(ok, known) {
   const e = makeDA();
   e.winL.pagehide();
   ok(e.DA._state.enabled === false, 'analytics: pagehide ends the session');
-  // BUG (2026-12-07): endSession() sets enabled=false, queues session_end, then calls flush(),
-  // which returns early when !enabled — so session_end (and anything still queued) is never sent.
-  known(e.events().includes('session_end'), 'BUG: pagehide never sends session_end (endSession disables before flush; flush bails when disabled)');
+  // Was a KNOWN-GAP on 2026-12-07 (v1.1 disabled before flushing); fixed in module v1.2.0, now pinned.
+  ok(e.events().includes('session_end'), 'analytics: pagehide sends session_end');
   e.DA.track('pageview', {}); e.DA.flush();
   ok(!e.events().includes('pageview') || e.events().filter(x => x === 'pageview').length === 1, 'analytics: nothing new is sent after session_end');
 
@@ -368,6 +408,112 @@ function analyticsTests(ok, known) {
   let clickCrash = null;
   try { ct.docL.click({ target: null }); ct.docL.click({ target: { parentNode: null } }); ct.docL.click({ target: { getAttribute: () => null, parentNode: null, closest: () => ({ href: 'not a url::' }) } }); } catch (e) { clickCrash = e; }
   ok(!clickCrash, 'analytics: click handler survives null targets, text nodes and bad hrefs' + (clickCrash ? ': ' + clickCrash.message : ''));
+
+  // --- added 2026-12-14: module v1.2.0 privacy guardrails, resetId, v1.3.0 client error capture
+  // Pseudonymous guardrails: every event says "no IP, no geo, no person profile"; callers cannot override.
+  const pv = makeDA();
+  pv.DA.track('card_open', { card: 'q-a', $ip: '203.0.113.7', $set: { email: 'a@b.com' }, $process_person_profile: true });
+  pv.DA.flush();
+  const pvb = pv.beacons[0].body.batch;
+  ok(pvb.length === 3 && pvb.every(x => x.properties.$ip === '0.0.0.0' && x.properties.$geoip_disable === true && x.properties.$process_person_profile === false),
+    'analytics: every event carries $ip 0.0.0.0, $geoip_disable and no person profile');
+  const co = pvb.find(x => x.event === 'card_open');
+  ok(co && co.properties.card === 'q-a' && !('$set' in co.properties) && co.properties.$ip === '0.0.0.0' && co.properties.$process_person_profile === false,
+    'analytics: caller props starting with $ are dropped ($ip / $set / person-profile smuggling refused), plain props kept');
+  ok(!pvb.some(x => /identify|\$create_alias/.test(x.event)), 'analytics: no identify / alias event is ever sent');
+
+  // session_end carries a duration bucket and goes out together with anything still queued.
+  const se = makeDA();
+  se.DA._state.startedAt = Date.now() - 120000;
+  se.DA.track('card_open', { card: 'q-b' });
+  se.winL.pagehide();
+  const seEv = se.events();
+  ok(seEv.join(',') === 'session_start,pageview,card_open,session_end', 'analytics: pagehide sends the queue then session_end: ' + seEv.join(','));
+  const seEnd = se.beacons[se.beacons.length - 1].body.batch.find(x => x.event === 'session_end');
+  ok(seEnd && seEnd.properties.duration_bucket === '60-300', 'analytics: session_end carries a coarse duration bucket (2 min → 60-300)');
+  const seN = se.beacons.length; se.winL.pagehide();
+  ok(se.beacons.length === seN, 'analytics: a second pagehide (bfcache) sends no second session_end');
+
+  // resetId: queued events leave under the old id, everything after under a new, stored one.
+  const rs = makeDA({ storage: { 'dawn-anon-id': 'aaaaaaaa-0000-4000-8000-000000000000', 'dawn-last-visit': String(Date.now()) } });
+  const oldSession = rs.DA._state.sessionId;
+  const newId = rs.DA.resetId();
+  rs.DA.track('card_open', { card: 'q-c' }); rs.DA.flush();
+  ok(rs.beacons[0].body.batch.every(x => x.distinct_id === 'aaaaaaaa-0000-4000-8000-000000000000'), 'analytics: resetId sends pending events under the old id first');
+  const after = rs.beacons[1].body.batch[0];
+  ok(newId && newId !== 'aaaaaaaa-0000-4000-8000-000000000000' && rs.store['dawn-anon-id'] === newId && after.distinct_id === newId,
+    'analytics: after resetId the new id is stored and used');
+  ok(after.properties.is_returning === false && after.properties.session_id !== oldSession, 'analytics: after resetId the visitor is new (not returning, new session)');
+  const rso = makeDA();
+  rso.DA.setOptOut(true);
+  ok(rso.DA.resetId() === '' && !('dawn-anon-id' in rso.store), 'analytics: resetId while opted out returns "" and stores no id');
+
+  // Client error capture (v1.3.0): one scrubbed `error` event per distinct error, sent at once, max 5.
+  const er = makeDA();
+  ok(typeof er.winL.error === 'function' && typeof er.winL.unhandledrejection === 'function', 'errors: init listens for error and unhandledrejection');
+  er.DA.flush();
+  const before = er.beacons.length;
+  er.winL.error({ message: 'Uncaught TypeError: x is undefined', filename: 'https://openbible.dawnstudio.app/cards.js?v=123#frag', lineno: 10, colno: 5 });
+  ok(er.beacons.length === before + 1, 'errors: an error event is flushed at once (the page may be dying)');
+  const e1 = er.beacons[before].body.batch[0];
+  ok(e1.event === 'error' && e1.properties.error_kind === 'error' && e1.properties.message === 'TypeError: x is undefined',
+    'errors: uncaught error → error_kind=error, "Uncaught " prefix dropped: ' + (e1.properties && e1.properties.message));
+  ok(e1.properties.source === '/cards.js' && e1.properties.line === 10 && e1.properties.col === 5 && e1.properties.page_path === '/',
+    'errors: same-origin source is its path only (no query, no fragment), with line/col/page_path');
+  ok(!('stack' in e1.properties) && e1.properties.$ip === '0.0.0.0', 'errors: no stack is sent; the error event keeps the privacy guardrails');
+  er.winL.error({ message: 'Uncaught TypeError: x is undefined', filename: 'https://openbible.dawnstudio.app/cards.js?v=999', lineno: 10, colno: 9 });
+  ok(er.beacons.length === before + 1, 'errors: the same error twice is sent once');
+  er.winL.error({ message: 'boom', filename: 'https://cdn.example.com/lib/x.js?token=SECRET', lineno: 1, colno: 1 });
+  const e2 = er.beacons[er.beacons.length - 1].body.batch[0];
+  ok(e2.properties.source === 'https://cdn.example.com/lib/x.js', 'errors: cross-origin source is origin + path, query (tokens) stripped');
+  const nb = er.beacons.length;
+  er.winL.error({ type: 'error' });                       // bare Event: a resource that failed to load
+  er.winL.error({ message: '', filename: 'x.js' });       // empty message, no error object
+  er.winL.error(null);
+  ok(er.beacons.length === nb, 'errors: bare Events (failed resource loads), empty messages and null are not client errors');
+
+  // scrub: what a reader typed, e-mails, long numbers and URL queries never leave the page.
+  const sc = makeDA();
+  sc.winL.error({ message: 'Unexpected token "my secret note" from a.reader@example.com at https://openbible.dawnstudio.app/x?note=private id 1234567 and \'single\' `tick`', filename: '', lineno: 0, colno: 0 });
+  const scm = sc.beacons.flatMap(b => b.body.batch).find(x => x.event === 'error').properties.message;
+  ok(!/secret|reader@|example\.com|note=|private|1234567|single|tick/.test(scm), 'errors: quoted text, e-mails, URL queries and 5+ digit numbers are scrubbed: ' + scm);
+  ok(/\[email\]/.test(scm) && /https:\/\/openbible\.dawnstudio\.app\/x(\s|$)/.test(scm) && /#/.test(scm), 'errors: scrub leaves placeholders, keeps the URL path: ' + scm);
+  const lg = makeDA();
+  lg.winL.error({ message: 'E'.repeat(500), filename: '', lineno: 0, colno: 0 });
+  ok(lg.beacons.flatMap(b => b.body.batch).find(x => x.event === 'error').properties.message.length === 200, 'errors: messages are capped at 200 characters');
+
+  // Cap: at most 5 error events per page load.
+  const cap = makeDA(); cap.DA.flush();
+  for (let i = 0; i < 8; i++) cap.winL.error({ message: 'err ' + 'abcdefgh'[i], filename: '/a.js', lineno: i, colno: 0 });
+  ok(cap.events().filter(x => x === 'error').length === 5, 'errors: at most 5 error events per page load');
+
+  // Rejections: Error-like, string, non-error, and a reason whose getters throw.
+  const rj = makeDA(); rj.DA.flush();
+  rj.winL.unhandledrejection({ reason: { name: 'RangeError', message: 'bad 99999' } });
+  rj.winL.unhandledrejection({ reason: 'plain text' });
+  rj.winL.unhandledrejection({ reason: 42 });
+  const evil = {}; Object.defineProperty(evil, 'reason', { get() { throw new Error('nope'); } });
+  let rjCrash = null;
+  try { rj.winL.unhandledrejection(evil); rj.winL.unhandledrejection(undefined); } catch (x) { rjCrash = x; }
+  const rjm = rj.beacons.flatMap(b => b.body.batch).filter(x => x.event === 'error').map(x => x.properties.error_kind + ':' + x.properties.message);
+  ok(!rjCrash, 'errors: the rejection handler never throws');
+  ok(rjm[0] === 'rejection:RangeError: bad #' && rjm[1] === 'rejection:plain text' && rjm[2] === 'rejection:non-error rejection' && rjm.includes('rejection:unreadable rejection'),
+    'errors: rejections are described by name+message, text, or a fixed label: ' + rjm.join(' | '));
+
+  // Errors respect opt-out and DNT; errors:false adds no listeners.
+  const eo = makeDA(); eo.DA.setOptOut(true);
+  const eoN = eo.beacons.length;
+  eo.winL.error({ message: 'after opt-out', filename: '', lineno: 1, colno: 1 });
+  ok(eo.beacons.length === eoN, 'errors: nothing is sent after opting out');
+  const ed = makeDA({ dnt: '1' });
+  ok(!ed.winL.error && !ed.winL.unhandledrejection, 'errors: Do Not Track → no error listeners');
+  const ef = makeDA({ src: DA_JS.replace("DA.init({ game: 'openbible'", "DA.init({ errors: false, game: 'openbible'") });
+  ok(ef.DA._state.enabled === true && !ef.winL.error && !ef.winL.unhandledrejection, 'errors: DA.init({ errors: false }) adds no error listeners');
+
+  // Inert without a key: the module must never break the page when unconfigured.
+  const nk = makeDA({ src: DA_JS.replace(/var PH_KEY = '[^']*'/, "var PH_KEY = ''") });
+  nk.DA.track('card_open', {}); nk.DA.flush();
+  ok(nk.DA._state.enabled === false && nk.events().length === 0 && nk.intervals.length === 0 && !('dawn-anon-id' in nk.store), 'analytics: empty PH_KEY → inert (nothing sent, no id, no timer)');
 
   // Known gaps (reported, not failed — product code is out of scope for this test pass)
   known(/DA\.setOptOut\(/.test(PAGE.replace(DA_JS, '')), 'page offers an analytics opt-out control (module header says "opt-out in footer/settings"; DA.setOptOut is never called)');
