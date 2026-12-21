@@ -113,8 +113,9 @@ function loadShared() {
     (process.env.DAWN_SPACE_URL || SHARED_URL) + '?v=' + Date.now()]);
   const md5 = crypto.createHash('md5').update(src).digest('hex');
   ok(md5 === SHARED_MD5, 'shared Dawn Space md5 ' + md5 + ' == pinned ' + SHARED_MD5);
+  loadShared.src = src.toString('utf8'); // test-units.js mounts these same bytes in a stub page
   const m = { exports: {} };
-  new Function('module', 'window', src.toString('utf8'))(m, undefined);
+  new Function('module', 'window', loadShared.src)(m, undefined);
   return m.exports;
 }
 global.DawnSpace = loadShared();
@@ -286,9 +287,10 @@ async function live() {
 }
 
 // --- behaviour (cards.js render, page script, analytics) — see test-units.js ---
-require('./test-units.js')(ok);
+const spaceE2E = require('./test-units.js')(ok, undefined, loadShared.src);
 
 (async () => {
+  await spaceE2E;
   if (process.argv.includes('--live')) await live();
   console.log((failed ? 'FAILED ' : 'ok ') + passed + ' passed, ' + failed + ' failed');
   process.exit(failed ? 1 : 0);

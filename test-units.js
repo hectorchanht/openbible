@@ -3,6 +3,8 @@
 //   1. cards.js render with hostile input (escaping), bgUrl encoding, language fallback, browser export
 //   2. the page script in index.html (language choice, URL state, card open/close) on a stub DOM
 //   3. the Dawn Analytics module in index.html (Do Not Track, opt-out, inert without a key)
+//   4. the Space end to end: page script + space.js + the real shared module (needs its source, so
+//      it runs from test.js, or alone with DAWN_SPACE_FILE=<path>)
 // No dependencies: node:vm runs each script in a fresh global with hand-rolled stubs.
 // Run alone: `node test-units.js`; test.js also runs it so CI covers both.
 'use strict';
@@ -515,24 +517,219 @@ function analyticsTests(ok, known) {
   nk.DA.track('card_open', {}); nk.DA.flush();
   ok(nk.DA._state.enabled === false && nk.events().length === 0 && nk.intervals.length === 0 && !('dawn-anon-id' in nk.store), 'analytics: empty PH_KEY → inert (nothing sent, no id, no timer)');
 
+  // --- added 2026-12-21: transport and environment fallbacks
+  const rf = makeDA();
+  rf.g.navigator.sendBeacon = () => false; // the browser refuses the beacon (queue full)
+  rf.DA.flush();
+  ok(rf.fetches.length === 1 && rf.fetches[0].body.batch.length === 2, 'analytics: a refused beacon (sendBeacon → false) is resent with fetch, not lost');
+  const tb = makeDA();
+  tb.g.navigator.sendBeacon = () => { throw new Error('blocked'); };
+  tb.g.fetch = () => { throw new Error('blocked'); };
+  let tbCrash = null; try { tb.DA.flush(); } catch (x) { tbCrash = x; }
+  ok(!tbCrash, 'analytics: beacon and fetch both blocked → no throw into the page');
+  [[640, 'mobile'], [641, 'tablet'], [1024, 'tablet'], [1025, 'desktop']].forEach(([w, want]) => {
+    const pf = makeDA({ width: w }); pf.DA.flush();
+    ok(pf.beacons[0].body.batch[0].properties.platform === want, 'analytics: width ' + w + ' → ' + want);
+  });
+  [[59, '<60'], [60, '60-300'], [299, '60-300'], [300, '300-900'], [900, '>900']].forEach(([sec, want]) => {
+    const bk = makeDA(); bk.DA._state.startedAt = Date.now() - sec * 1000; bk.winL.pagehide();
+    const end = bk.beacons.flatMap(x => x.body.batch).find(x => x.event === 'session_end');
+    ok(end && end.properties.duration_bucket === want, 'analytics: a ' + sec + ' s session falls in bucket ' + want);
+  });
+
   // Known gaps (reported, not failed — product code is out of scope for this test pass)
   known(/DA\.setOptOut\(/.test(PAGE.replace(DA_JS, '')), 'page offers an analytics opt-out control (module header says "opt-out in footer/settings"; DA.setOptOut is never called)');
   const readme = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8');
   known(!/no trackers/i.test(readme), 'README says "no trackers" but index.html ships PostHog analytics');
 }
 
-function run(ok, known) {
+// ---------------------------------------------------------------- strings and shipped files
+function siteTests(ok) {
+  const I = JSON.parse(PAGE_JS.match(/const I=(\{.*?\});\n/s)[1]);
+  const used = [...new Set([...PAGE.matchAll(/data-i18n="([^"]+)"/g)].map(m => m[1]))];
+  // setLang skips a missing key, so a gap leaves the previous language on screen without any error.
+  ['en', 'zh'].forEach(l => {
+    const gone = used.filter(k => typeof I[l][k] !== 'string' || !I[l][k]);
+    ok(used.length > 0 && gone.length === 0, 'i18n: every data-i18n key on the page has ' + l + ' text' + (gone.length ? ', missing: ' + gone : ''));
+  });
+  ok(Object.keys(I.en).sort().join() === Object.keys(I.zh).sort().join(), 'i18n: EN and 繁中 hold the same keys');
+  ok(I.en.what.length === I.zh.what.length && I.en.what.concat(I.zh.what).every(x => x.length === 2 && x[0] && x[1]), 'i18n: "what" cards pair up in EN and 繁中');
+
+  // Root-relative files named by the page, the manifest and the 404 page exist in the repo (it is served as is).
+  const nf = fs.readFileSync(path.join(ROOT, '404.html'), 'utf8');
+  const refs = [...(PAGE + nf).matchAll(/(?:src|href)="(\/[^"\/][^"]*)"/g)].map(m => m[1])
+    .concat(JSON.parse(fs.readFileSync(path.join(ROOT, 'site.webmanifest'), 'utf8')).icons.map(i => i.src));
+  ok(refs.length > 5, 'files: found the root-relative references');
+  [...new Set(refs)].forEach(f => ok(fs.existsSync(path.join(ROOT, f.split(/[?#]/)[0])), 'files: ' + f + ' exists'));
+  ok(/<a href="\/">/.test(nf) && /<meta name="robots" content="noindex">/.test(nf), '404: links home and stays out of search indexes, without its script');
+}
+
+// ---------------------------------------------------------------- the Space, end to end
+// Page script + real space.js + real shared module + real analytics on a stub DOM. #sp is modelled from the
+// HTML the module writes: rows, ticks and notes are read back out of it, as a browser would.
+function makeSpacePage(sharedSrc, opts) {
+  opts = opts || {};
+  const store = opts.store || {};
+  const L = {}, beacons = [], downloads = [], confirms = [], observers = [];
+  const el = id => ({ id, innerHTML: '', textContent: '', attrs: {}, setAttribute(k, v) { this.attrs[k] = String(v); }, getAttribute(k) { return this.attrs[k]; }, addEventListener(t, f) { (L[id + ':' + t] = L[id + ':' + t] || []).push(f); } });
+  const els = {};
+  ['qs', 'legend', 'what', 'road', 'btn-en', 'btn-zh', 'sp', 'sp-met'].forEach(id => { els[id] = el(id); });
+  const unesc = s => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
+  let html = '', rows = {}, parts = {};
+  Object.defineProperty(els.sp, 'innerHTML', {
+    get: () => html,
+    set(v) {
+      html = v; rows = {};
+      for (const m of v.matchAll(/<li class="sp-row" data-id="([^"]+)">([\s\S]*?)<\/li>/g)) {
+        rows[m[1]] = { checked: /data-sp="done" checked/.test(m[2]), note: unesc(m[2].match(/<textarea[^>]*>([\s\S]*?)<\/textarea>/)[1]) };
+      }
+      parts = { '#sp-status': { textContent: '' }, '#sp-done': { textContent: v.match(/id="sp-done">(\d+)</)[1] } };
+      observers.forEach(f => f());
+    }
+  });
+  els.sp.querySelector = sel => parts[sel] || null;
+  const ls = opts.blocked
+    ? { getItem() { throw new Error('blocked'); }, setItem() { throw new Error('blocked'); }, removeItem() { throw new Error('blocked'); } }
+    : { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
+  const loc = new URL('https://openbible.dawnstudio.app/');
+  const g = {
+    console, JSON, URLSearchParams, location: loc, localStorage: ls,
+    URL: class extends URL { static createObjectURL(b) { return 'blob:' + b.text; } static revokeObjectURL() {} },
+    Blob: class { constructor(p) { this.text = p.join(''); } },
+    navigator: { sendBeacon: (u, b) => { beacons.push(b.text); return true; } },
+    fetch: (u, o) => { beacons.push(String(o && o.body)); return { catch() {} }; },
+    crypto: { randomUUID: () => '00000000-0000-4000-8000-000000000001' },
+    innerWidth: 1280, setInterval: () => 1, clearInterval() {}, setTimeout: () => 1,
+    confirm: msg => { confirms.push(msg); return opts.confirm !== false; },
+    history: { replaceState() {} },
+    MutationObserver: class { constructor(f) { this.f = f; } observe() { observers.push(this.f); } },
+    addEventListener() {},
+    document: {
+      documentElement: { lang: '' }, visibilityState: 'visible', addEventListener() {},
+      getElementById: id => els[id] || null,
+      body: { appendChild() {} },
+      createElement: () => ({ click() { downloads.push({ name: this.download, text: this.href.slice(5) }); }, remove() {} }),
+      querySelectorAll: sel => {
+        if (sel === '[data-i18n]' || sel === '#qs details[open]') return [];
+        if (sel === '#sp .sp-row input[data-sp="done"]:checked') return Object.keys(rows).filter(id => rows[id].checked).map(id => ({ closest: () => ({ getAttribute: () => id }) }));
+        throw new Error('stub: unexpected selector ' + sel);
+      }
+    }
+  };
+  g.window = g;
+  [[CARDS_SRC, 'cards.js'], [sharedSrc, 'dawn-space.js'], [fs.readFileSync(path.join(ROOT, 'space.js'), 'utf8'), 'space.js'], [PAGE_JS, 'page-script'], [DA_JS, 'analytics']]
+    .forEach(([src, filename]) => vm.runInNewContext(src, g, { filename }));
+  const target = (kind, id, more) => Object.assign({ getAttribute: k => (k === 'data-sp' ? kind : null), closest: () => (id ? { getAttribute: () => id } : null) }, more);
+  const change = t => { (L['sp:change'] || []).forEach(f => f({ type: 'change', target: t })); els.sp.onchange({ type: 'change', target: t }); };
+  return {
+    g, store, els, beacons, downloads, confirms,
+    row: id => rows[id], rowCount: () => Object.keys(rows).length,
+    status: () => parts['#sp-status'].textContent, done: () => Number(parts['#sp-done'].textContent),
+    saved: () => JSON.parse(store['openbible-space-v1']),
+    met: k => new RegExp('class="met" data-met="' + k + '"').test(els['sp-met'].innerHTML),
+    tick: (id, on) => { rows[id].checked = on; change(target('done', id, { checked: on })); },
+    note: (id, value) => { rows[id].note = value; els.sp.oninput({ type: 'input', target: target('note', id, { value }) }); },
+    load: async text => { change(target('import', null, { files: [{ text: async () => text }] })); await new Promise(r => setImmediate(r)); },
+    press: kind => els.sp.onclick({ target: target(kind) }),
+    lang: l => L['btn-' + l + ':click'].forEach(f => f({}))
+  };
+}
+
+async function spaceE2ETests(ok, known, sharedSrc) {
+  const KEY = 'openbible-space-v1';
+  const make = o => makeSpacePage(sharedSrc, o);
+
+  // Tick and write: saved at once, shown at once, still there after a language switch and a reload.
+  const a = make();
+  ok(a.rowCount() === 10 && a.done() === 0 && !(KEY in a.store), 'space e2e: a new reader sees ten empty rows and nothing is stored before they act');
+  a.tick('canon', true);
+  ok(a.saved().progress.canon.done === true && a.done() === 1 && a.status() === a.g.OpenBibleSpace.UI.en.saved, 'space e2e: ticking a question saves it, moves the count and says so');
+  ok(a.met('consensus'), 'space e2e: ticking redraws the truth labels met');
+  const NOTE = 'my note </textarea><script>x</script> & "q"';
+  a.note('jesus', NOTE);
+  ok(a.saved().progress.jesus.note === NOTE && a.saved().progress.canon.done === true, 'space e2e: a note is saved as typed, beside the ticks');
+  a.lang('zh');
+  ok(a.row('canon').checked && a.row('jesus').note === NOTE && a.done() === 1, 'space e2e: switching to 繁中 keeps ticks and notes on screen');
+  ok(!/<script/i.test(a.els.sp.innerHTML), 'space e2e: a hostile note stays text when the Space is redrawn');
+  a.tick('exodus', true);
+  ok(Object.keys(a.saved().progress).sort().join() === 'canon,exodus,jesus' && a.status() === a.g.OpenBibleSpace.UI.zh.saved, 'space e2e: edits after a language switch add to the same Space');
+  const b = make({ store: a.store });
+  ok(b.row('canon').checked && b.row('exodus').checked && b.row('jesus').note === NOTE && b.done() === 2, 'space e2e: a reload brings back every tick and note');
+  b.tick('canon', false);
+  ok(!('canon' in b.saved().progress) && b.done() === 1, 'space e2e: unticking is saved too');
+
+  // The page promises: "Nothing you tick or write here is sent ... not even to our anonymous page analytics."
+  const n0 = b.beacons.length;
+  b.tick('paul', true); b.note('paul', 'PRIVATE-NOTE'); b.press('export');
+  await b.load('{"v":1,"progress":{"canon":{"done":true,"note":"PRIVATE-NOTE"}}}');
+  ok(b.g.DA._state.enabled && b.g.DA._state.queue.map(e => e.event).join() === 'session_start,return_visit,pageview' && b.beacons.length === n0,
+    'privacy e2e: ticking, writing, exporting and importing queue no analytics event: ' + b.g.DA._state.queue.map(e => e.event).join());
+  b.g.DA.flush();
+  ok(b.beacons.length > n0 && !/PRIVATE-NOTE|openbible-space|"canon"/.test(b.beacons.join()), 'privacy e2e: nothing from the Space is in what analytics sends');
+
+  // Export → load on another device; a bad file changes nothing.
+  const c = make({ store: { [KEY]: JSON.stringify({ v: 1, progress: { canon: { done: true, note: 'n' }, retired: { done: true, note: 'old' } } }) } });
+  c.press('export');
+  ok(c.downloads.length === 1 && c.downloads[0].name === 'openbible-space.json' && JSON.parse(c.downloads[0].text).progress.retired.note === 'old', 'space e2e: the downloaded copy holds everything, including entries for retired questions');
+  const d = make();
+  await d.load(c.downloads[0].text);
+  ok(d.row('canon').checked && d.row('canon').note === 'n' && JSON.stringify(d.saved()) === JSON.stringify(JSON.parse(c.downloads[0].text)) && d.met('consensus') && d.status() === d.g.OpenBibleSpace.UI.en.loaded,
+    'space e2e: loading that copy elsewhere restores it whole, stored and on screen');
+  const kept = d.store[KEY];
+  for (const bad of ['not json', '{"v":9,"progress":{}}', '{"v":1,"progress":{"paul":{"done":true},"Bad Id":{}}}']) {
+    await d.load(bad);
+    ok(d.store[KEY] === kept && d.row('canon').checked && !d.row('paul').checked && d.status().startsWith(d.g.OpenBibleSpace.UI.en.badFile), 'space e2e: a bad file is refused whole, with a reason, and the Space is untouched: ' + bad);
+  }
+
+  // Forget asks first and wipes only its own key.
+  const no = make({ confirm: false, store: { [KEY]: kept } });
+  no.press('forget');
+  ok(no.confirms.length === 1 && no.store[KEY] === kept && no.row('canon').checked, 'space e2e: cancelling "forget" keeps everything');
+  const yes = make({ store: { [KEY]: kept, other: 'x' } });
+  yes.press('forget');
+  ok(!(KEY in yes.store) && yes.store.other === 'x' && 'openbible-lang' in yes.store && yes.done() === 0 && !yes.met('consensus'), 'space e2e: "forget" erases the Space only, on screen and in storage');
+
+  // Unreadable or blocked storage: never overwrite, never pretend.
+  const bad = make({ store: { [KEY]: '{corrupt' } });
+  bad.tick('canon', true); bad.lang('zh'); bad.note('canon', 'x');
+  ok(bad.store[KEY] === '{corrupt' && /sp-bad/.test(bad.els.sp.innerHTML) && bad.status() === bad.g.OpenBibleSpace.UI.zh.badStore, 'space e2e: unreadable saved data survives ticks, notes and a language switch, and the page says so');
+  await bad.load(kept);
+  ok(bad.store[KEY] === kept && !/sp-bad/.test(bad.els.sp.innerHTML), 'space e2e: loading a good copy replaces unreadable data');
+  const bl = make({ blocked: true });
+  bl.tick('canon', true); bl.lang('zh');
+  ok(bl.row('canon').checked && /class="sp-warn"/.test(bl.els.sp.innerHTML) && bl.status() !== bl.g.OpenBibleSpace.UI.zh.saved, 'space e2e: with storage blocked, ticks last for the visit, the page warns and never claims "saved"');
+}
+
+// Browsers fire `toggle` when a script opens a <details>; the stub does not, so replay it for the reopened cards.
+// Reproduced in headless Chrome 2026-12-21: hash #q-moses → #q-scrolls, card_open sent twice per open card.
+function languageSwitchGap(known) {
+  const p = makePage();
+  p.toggle('q-scrolls', true); p.toggle('q-moses', true);
+  p.click('btn-zh');
+  Object.values(p.cardEls).filter(a => a.details.open).forEach(a => p.fireToggle({ target: a.details }));
+  const opens = p.tracked.filter(([e]) => e === 'card_open').length;
+  known(opens === 2 && p.url.hash === '#q-moses', 'switching language re-fires toggle on reopened cards: card_open counted ' + opens + 'x for 2 opens, URL hash moved from #q-moses to ' + p.url.hash);
+}
+
+// Returns a promise: the Space tests read files asynchronously, as the page does.
+function run(ok, known, sharedSrc) {
   known = known || ((cond, name) => { if (!cond) console.warn('KNOWN-GAP ' + name); });
   cardsTests(ok, known);
   pageTests(ok, known);
   analyticsTests(ok, known);
+  siteTests(ok);
+  languageSwitchGap(known);
+  if (!sharedSrc) { console.warn('SKIP space e2e: no shared module source (run test.js, or set DAWN_SPACE_FILE)'); return Promise.resolve(); }
+  return spaceE2ETests(ok, known, sharedSrc).catch(e => ok(false, 'space e2e threw: ' + (e && e.stack)));
 }
 module.exports = run;
 
 if (require.main === module) {
   let failed = 0, passed = 0, gaps = 0;
+  const shared = process.env.DAWN_SPACE_FILE ? fs.readFileSync(process.env.DAWN_SPACE_FILE, 'utf8') : undefined;
   run((cond, name) => { if (cond) passed++; else { failed++; console.error('FAIL ' + name); } },
-      (cond, name) => { if (!cond) { gaps++; console.warn('KNOWN-GAP ' + name); } });
-  console.log((failed ? 'FAILED ' : 'ok ') + passed + ' passed, ' + failed + ' failed, ' + gaps + ' known gaps');
-  process.exit(failed ? 1 : 0);
+      (cond, name) => { if (!cond) { gaps++; console.warn('KNOWN-GAP ' + name); } }, shared).then(() => {
+    console.log((failed ? 'FAILED ' : 'ok ') + passed + ' passed, ' + failed + ' failed, ' + gaps + ' known gaps');
+    process.exit(failed ? 1 : 0);
+  });
 }
