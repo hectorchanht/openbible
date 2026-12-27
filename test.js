@@ -234,9 +234,12 @@ ok(/done 2026-12-07/.test(I.en.road[1]) && /2026-12-07 完成/.test(I.zh.road[1]
     ['spaceAboutS', 'spaceMore'].forEach(k => ok(typeof I[l][k] === 'string' && I[l][k].length > 0, 'page string ' + l + '.' + k)); });
   ok(/Dawn 帳戶/.test(I.zh.spaceMore) && /analytics/.test(I.en.spaceMore) && !SIMPLIFIED.test(I.zh.spaceMore + I.zh.spaceLead + I.zh.spaceAboutS), 'T7: the moved privacy/account text is kept in full, 繁中 only');
 }
-const readme = fs.readFileSync(path.join(__dirname, 'README.md'), 'utf8');
-ok(!/No content cards are published yet/.test(readme) && /拆解十問/.test(readme), 'README status matches the page');
-ok(/Space live/.test(readme) && /space\.js/.test(readme) && !/next roadmap step: Space/.test(readme), 'README records the Space');
+// README.md is Traditional Chinese (the default a visitor sees), README.en.md English; both record the same status.
+const readmes = ['README.md', 'README.en.md'].map(f => [f, fs.readFileSync(path.join(__dirname, f), 'utf8')]);
+readmes.forEach(([f, t]) => {
+  ok(!/No content cards are published yet/.test(t) && /拆解十問/.test(t), f + ' status matches the page');
+  ok(/Space live|Space 已上線/.test(t) && /space\.js/.test(t) && !/next roadmap step: Space/.test(t), f + ' records the Space');
+});
 
 // --- roadmap step 3: the grilling record (GRILLING.md) ------------------------------------------
 const grill = fs.existsSync(path.join(__dirname, 'GRILLING.md')) ? fs.readFileSync(path.join(__dirname, 'GRILLING.md'), 'utf8') : '';
@@ -252,7 +255,7 @@ ok(/Step 4 = \*\*sources beyond the encyclopedia\*\*/.test(grill) && /^Sources b
 ok(/done 2026-12-10/.test(I.en.road[2]) && /2026-12-10 完成/.test(I.zh.road[2]) && /GRILLING\.md/.test(I.en.road[2]), 'ROADMAP marks step 3 (grilling) done and names the record');
 ok(/Step 3 \(2026-12-10\): grilling/.test(I.en.statusBody) && /第 3 步（2026-12-10）：grilling/.test(I.zh.statusBody), 'STATUS body records step 3');
 ok(!/Grilling[^.]*is next and not yet done/.test(I.en.statusBody) && !/下一步係 grilling/.test(I.zh.statusBody), 'STATUS no longer calls grilling next');
-ok(/Grilling done/.test(readme) && /GRILLING\.md/.test(readme), 'README records the grilling');
+readmes.forEach(([f, t]) => ok(/Grilling done|Grilling 已完成/.test(t) && /GRILLING\.md/.test(t), f + ' records the grilling'));
 
 // --- live ---------------------------------------------------------------------
 async function live() {
