@@ -5,6 +5,7 @@
 //   3. the Dawn Analytics module in index.html (Do Not Track, opt-out, inert without a key)
 //   4. the Space end to end: page script + space.js + the real shared module (needs its source, so
 //      it runs from test.js, or alone with DAWN_SPACE_FILE=<path>)
+//   5. what the site publishes: functions/_middleware.js + _routes.json, sitemap, and the shared-chrome CI gate
 // No dependencies: node:vm runs each script in a fresh global with hand-rolled stubs.
 // Run alone: `node test-units.js`; test.js also runs it so CI covers both.
 'use strict';
@@ -539,8 +540,9 @@ function analyticsTests(ok, known) {
 
   // Known gaps (reported, not failed — product code is out of scope for this test pass)
   known(/DA\.setOptOut\(/.test(PAGE.replace(DA_JS, '')), 'page offers an analytics opt-out control (module header says "opt-out in footer/settings"; DA.setOptOut is never called)');
-  const readme = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8');
-  known(!/no trackers/i.test(readme), 'README says "no trackers" but index.html ships PostHog analytics');
+  // Both README languages: on 2026-12-27 README.md became 繁中 and an English-only pattern went blind.
+  const claims = ['README.md', 'README.en.md'].filter(f => /no trackers|沒有\s*tracker/i.test(fs.readFileSync(path.join(ROOT, f), 'utf8')));
+  known(claims.length === 0, claims.join(' and ') + ' say "no trackers" but index.html ships PostHog analytics');
 }
 
 // ---------------------------------------------------------------- strings and shipped files
@@ -562,6 +564,96 @@ function siteTests(ok) {
   ok(refs.length > 5, 'files: found the root-relative references');
   [...new Set(refs)].forEach(f => ok(fs.existsSync(path.join(ROOT, f.split(/[?#]/)[0])), 'files: ' + f + ' exists'));
   ok(/<a href="\/">/.test(nf) && /<meta name="robots" content="noindex">/.test(nf), '404: links home and stays out of search indexes, without its script');
+}
+
+// ---------------------------------------------------------------- what the site publishes (added 2026-12-28)
+// functions/_middleware.js answers every path that _routes.json does not exclude. If it breaks, either repo-only
+// files go public or the site 404s. It is an ES module with JSON imports: swap those for the real files and run it.
+function loadMiddleware() {
+  const src = fs.readFileSync(path.join(ROOT, 'functions/_middleware.js'), 'utf8')
+    .replace(/^import (\w+) from '\.\.\/([\w.-]+\.json)';$/gm, (_, name, f) => 'const ' + name + ' = ' + fs.readFileSync(path.join(ROOT, f), 'utf8') + ';')
+    .replace(/^export (?=const|function|async)/gm, '');
+  return vm.runInNewContext(src + '\n;({ isPublic, onRequest })', { URL, Response }, { filename: 'functions/_middleware.js' });
+}
+
+async function publishTests(ok) {
+  const M = loadMiddleware();
+  const ORIGIN = 'https://openbible.dawnstudio.app';
+  const ask = async (p, method) => {
+    const seen = { next: 0, assets: [] };
+    const res = await M.onRequest({
+      request: { url: ORIGIN + p, method: method || 'GET' },
+      env: { ASSETS: { fetch: async u => { seen.assets.push(String(u)); return new Response('NOT-FOUND-PAGE'); } } },
+      next: () => { seen.next++; return new Response('SERVED'); }
+    });
+    return { status: res.status, body: await res.text(), headers: res.headers, seen };
+  };
+
+  // Repo-only files: 404, with the site's own page and never the file.
+  for (const p of ['/README.md', '/README.en.md', '/GRILLING.md', '/test.js', '/test-units.js', '/_routes.json', '/dawn-publish.json',
+    '/functions/_middleware.js', '/scripts/dawn-chrome.mjs', '/.smoke/check-site.py', '/.github/workflows/test.yml',
+    '/.planning/audits/coverage-2026-12-07.md', '/.git/config', '/a-file-added-tomorrow.txt']) {
+    const r = await ask(p);
+    ok(r.status === 404 && r.body === 'NOT-FOUND-PAGE' && r.seen.next === 0 && r.seen.assets.join() === ORIGIN + '/404', 'publish: ' + p + ' answers 404 with the not-found page');
+  }
+  // Spellings that must not slip a private file past the list.
+  for (const p of ['/README', '/README.md/', '/README.md?x=/cards.js', '/cards.js/../test.js', '/%74est.js', '/TEST.JS', '/test.js/index.html', '/cards.js/x', '/cards.jsx']) {
+    const r = await ask(p);
+    ok(r.status === 404 && r.seen.next === 0, 'publish: ' + p + ' does not slip past the allowlist');
+  }
+  const h = await ask('/README.md', 'HEAD');
+  ok(h.status === 404 && h.body === '', 'publish: HEAD on a private path is a 404 with no body');
+  const g = await ask('/README.md');
+  ok(g.headers.get('cache-control') === 'no-store' && g.headers.get('x-content-type-options') === 'nosniff' && /^text\/html/.test(g.headers.get('content-type')),
+    'publish: the 404 is html, not cached (a path published later is not stuck on 404) and nosniff');
+  // Site paths, and the spellings Pages redirects, go through untouched.
+  for (const p of ['/', '/?lang=zh', '/index.html', '/index', '/404.html', '/404/', '/cards.js?v=1']) {
+    const r = await ask(p);
+    ok(r.status === 200 && r.body === 'SERVED' && r.seen.next === 1 && r.seen.assets.length === 0, 'publish: ' + p + ' is served');
+  }
+
+  // The allowlist and the site agree: everything the pages load is published, everything listed exists.
+  const nf = fs.readFileSync(path.join(ROOT, '404.html'), 'utf8');
+  const loads = [...(PAGE + nf).matchAll(/(?:src|href)="(\/[^"\/][^"]*)"/g)].map(m => m[1].split(/[?#]/)[0])
+    .concat([...PAGE.matchAll(/content="https:\/\/openbible\.dawnstudio\.app(\/[^"]+\.png)[^"]*"/g)].map(m => m[1]))
+    .concat(JSON.parse(fs.readFileSync(path.join(ROOT, 'site.webmanifest'), 'utf8')).icons.map(i => i.src), ['/robots.txt', '/sitemap.xml']);
+  ok(loads.includes('/cards.js') && loads.includes('/space.js') && loads.includes('/og.png'), 'publish: found the page scripts and the social preview image');
+  [...new Set(loads)].forEach(f => ok(M.isPublic(f), 'publish: ' + f + ' is on the allowlist (the site needs it)'));
+  const routes = JSON.parse(fs.readFileSync(path.join(ROOT, '_routes.json'), 'utf8'));
+  ok(routes.include.join() === '/*', 'publish: every path not on the allowlist reaches the gate');
+  routes.exclude.forEach(p => {
+    const f = p === '/' ? 'index.html' : p === '/404' ? '404.html' : p.slice(1);
+    ok(!p.includes('*') && fs.existsSync(path.join(ROOT, f)), 'publish: allowlist entry ' + p + ' is one existing file, no wildcard');
+  });
+
+  // Search engines: robots names the sitemap, the sitemap lists the canonical page.
+  const canonical = (PAGE.match(/<link rel="canonical" href="([^"]+)"/) || [])[1];
+  const robots = fs.readFileSync(path.join(ROOT, 'robots.txt'), 'utf8');
+  const locs = [...fs.readFileSync(path.join(ROOT, 'sitemap.xml'), 'utf8').matchAll(/<loc>([^<]+)<\/loc>/g)].map(m => m[1]);
+  ok(canonical === ORIGIN + '/' && locs.join() === canonical, 'seo: the sitemap lists exactly the canonical URL: ' + locs);
+  ok(robots.includes('Sitemap: ' + ORIGIN + '/sitemap.xml') && !/^Disallow:\s*\//m.test(robots), 'seo: robots.txt names the sitemap and blocks nothing');
+}
+
+// scripts/dawn-chrome.mjs is a CI gate that runs a downloaded component: it must never pass when that did not run.
+function chromeGateTests(ok) {
+  const { spawnSync } = require('child_process');
+  const tmp = fs.mkdtempSync(path.join(require('os').tmpdir(), 'openbible-test-'));
+  try {
+    const gate = (cmd, component, status) => {
+      const stub = 'globalThis.fetch=async()=>new Response(' + JSON.stringify(component) + ',{status:' + (status || 200) + '})';
+      return spawnSync(process.execPath, ['--import', 'data:text/javascript,' + encodeURIComponent(stub), path.join(ROOT, 'scripts/dawn-chrome.mjs'), cmd],
+        { encoding: 'utf8', env: Object.assign({}, process.env, { TMPDIR: tmp }) });
+    };
+    const good = gate('check', 'console.log("dawn-chrome: OK (v1)", process.argv.slice(2).join("|"))');
+    ok(good.status === 0 && good.stdout.includes('check|' + ROOT), 'chrome gate: a component that says OK passes, and is given this repo: ' + good.stderr);
+    ok(gate('check', '').status === 1, 'chrome gate: a component that exits 0 without saying OK fails');
+    const drift = gate('check', 'console.error("drift"); process.exit(3)');
+    ok(drift.status === 3 && /drift/.test(drift.stderr), 'chrome gate: a failing check keeps its exit code and message');
+    ok(gate('check', 'process.kill(process.pid, "SIGKILL")').status === 1, 'chrome gate: a killed component fails');
+    const down = gate('check', 'console.log("dawn-chrome: OK")', 503);
+    ok(down.status === 1 && /HTTP 503/.test(down.stderr) && !/OK/.test(down.stdout), 'chrome gate: an error page is never run as the component');
+    ok(fs.readdirSync(tmp).filter(f => f.startsWith('dawn-chrome-')).length === 0, 'chrome gate: the downloaded component is cleaned up');
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 }
 
 // ---------------------------------------------------------------- the Space, end to end
@@ -712,14 +804,16 @@ function languageSwitchGap(known) {
 }
 
 // Returns a promise: the Space tests read files asynchronously, as the page does.
-function run(ok, known, sharedSrc) {
+async function run(ok, known, sharedSrc) {
   known = known || ((cond, name) => { if (!cond) console.warn('KNOWN-GAP ' + name); });
   cardsTests(ok, known);
   pageTests(ok, known);
   analyticsTests(ok, known);
   siteTests(ok);
   languageSwitchGap(known);
-  if (!sharedSrc) { console.warn('SKIP space e2e: no shared module source (run test.js, or set DAWN_SPACE_FILE)'); return Promise.resolve(); }
+  chromeGateTests(ok);
+  await publishTests(ok).catch(e => ok(false, 'publish tests threw: ' + (e && e.stack)));
+  if (!sharedSrc) { console.warn('SKIP space e2e: no shared module source (run test.js, or set DAWN_SPACE_FILE)'); return; }
   return spaceE2ETests(ok, known, sharedSrc).catch(e => ok(false, 'space e2e threw: ' + (e && e.stack)));
 }
 module.exports = run;
