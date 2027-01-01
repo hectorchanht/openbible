@@ -20,6 +20,7 @@
     "/robots.txt",
     "/site.webmanifest",
     "/sitemap.xml",
-    "/space.js"
+    "/space.js",
+    "/sw.js"
   ]
 }
