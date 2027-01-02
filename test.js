@@ -223,6 +223,8 @@ ok(/done 2026-12-07/.test(I.en.road[1]) && /2026-12-07 完成/.test(I.zh.road[1]
   man.icons.forEach(i => { const sz = pngSize(i.src.replace(/^\//, '')); const [w, h] = i.sizes.split('x').map(Number);
     ok(sz && sz[0] === w && sz[1] === h && sz[2] === 2, 'T3: ' + i.src + ' is an opaque RGB PNG of its declared ' + i.sizes); });
   ok(fs.existsSync(path.join(__dirname, 'scripts/make-icons.mjs')), 'T3: icons are regenerated from one source (scripts/make-icons.mjs)');
+  const r = require('child_process').spawnSync(process.execPath, ['--test', path.join(__dirname, 'test/icons.test.mjs')], { encoding: 'utf8' });
+  ok(r.status === 0, 'T3: every icon file is the drawing in scripts/make-icons.mjs, inside the circle crop' + (r.status ? '\n' + r.stdout : ''));
   // space.js passes its strings straight into the shared module: read them from the source (en block first, then zh).
   const spaceString = (l, k) => { const all = [...spSrc.matchAll(new RegExp('\\b' + k + ": '([^']*)'", 'g'))].map(m => m[1]); return all.length === 2 ? all[l === 'en' ? 0 : 1] : 'x'.repeat(99); };
   const weight = t => [...t].reduce((n, ch) => n + (/[　-鿿豈-﫿]/.test(ch) ? 2 : 1), 0);
