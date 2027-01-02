@@ -57,3 +57,8 @@ test('favicon.svg, favicon-32.png and favicon.ico are the same drawing', () => {
   assert.ok(decode(read('favicon-32.png'), 'favicon-32.png').rgb.equals(small), 'favicon-32.png differs from the generator')
   assert.ok(decode(read('favicon.ico').subarray(22), 'favicon.ico').rgb.equals(small), 'favicon.ico differs from the generator')
 })
+
+test('the social card alt text names the mark the card shows, not the old shared sun', () => {
+  const alt = /<meta property="og:image:alt" content="([^"]*)">/.exec(read('index.html').toString())?.[1] || ''
+  assert.match(alt, /book under a magnifying glass/i, `og:image:alt is "${alt}"`)
+})
